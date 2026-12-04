@@ -16,6 +16,7 @@
     python runtime.py drift freeze --box BOX --url URL --model NAME [--questions FILE]
                                    [--weights FILE] [--reasoning EFFORT]
     python runtime.py drift again --box BOX --url URL --model NAME [--weights FILE]
+    python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
 
 Every verb runs Willow's own command line, from a copy of the commit
 willow.pin.json pins (willow_pin.default_root), never a checkout as it
@@ -69,6 +70,9 @@ drift    `freeze` asks your questions once and keeps the answers beside the
          name and card stayed the same (Willow's model-drift). `--weights`
          names the weights file whose card stands for the model, so a new
          card reads as a new model, never as drift.
+code     a model on this machine changes code in your repository, one
+         action at a time (seat.py): the kernel looks first, Willow's hooks
+         hold every call, and each edit, file or command waits for your y.
 
 Nothing is sent off this machine: every URL is refused unless it is this
 machine's, by the add-on that would send to it. Nothing here seals, and
@@ -133,9 +137,10 @@ def willow(
     this Python. Raises ValueError, naming each file, when the pin doesn't
     hold."""
     root = pinned_root() if root is None else root
+    if "input" not in run:  # a hook is handed its call on standard input
+        run["stdin"] = subprocess.DEVNULL
     return subprocess.run(
         [python or sys.executable, "-c", LAUNCH, str(root / script), *map(str, args)],
-        stdin=subprocess.DEVNULL,
         capture_output=True, text=True, encoding="utf-8", check=False, **run,
     )  # fmt: skip
 
@@ -631,6 +636,10 @@ def main(argv: list[str]) -> int:
         return same_way(argv[1:])
     if argv[:1] == ["drift"]:
         return drift(argv[1:])
+    if argv[:1] == ["code"]:
+        import seat
+
+        return seat.main(argv[1:])
     if not argv or argv[0] not in VERBS:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return REFUSED

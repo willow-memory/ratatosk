@@ -28,12 +28,16 @@ def has_willow():
 
 
 class Server:
-    """A stand-in model server on 127.0.0.1: lists `offered`, says `reply`;
-    a model in `fail` answers with that HTTP status instead, or "drop"
-    closes the connection unanswered."""
+    """A stand-in model server on 127.0.0.1: lists `offered`, says `reply`
+    (or each of `replies` in turn, while there are any); a model in `fail`
+    answers with that HTTP status instead, or "drop" closes the connection
+    unanswered. With `schema_refused`, a json_schema response_format is
+    refused by name, as llama-cpp-python's server does."""
 
     def __init__(self, offered=("gemma3:4b", "qwen3:8b")):
         self.reply, self.sent, self.fail = "Lard, not butter [1].", [], {}
+        self.replies: list[str] = []
+        self.schema_refused = False
         self.n_ctx = 4096  # the window llama.cpp's /props says
         server = self
 
@@ -66,7 +70,14 @@ class Server:
                     return
                 if fail is not None:
                     return self.send(fail, b"{}")
-                doc = {"choices": [{"message": {"content": server.reply}}]}
+                fmt = asked.get("response_format") or {}
+                if server.schema_refused and fmt.get("type") == "json_schema":
+                    return self.send(
+                        400,
+                        b'{"detail": "response_format: json_schema is not supported"}',
+                    )
+                said = server.replies.pop(0) if server.replies else server.reply
+                doc = {"choices": [{"message": {"content": said}}]}
                 self.send(200, json.dumps(doc).encode())
 
             def log_message(self, *a):

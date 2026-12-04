@@ -1,0 +1,460 @@
+"""seat.py: `rat code`, a model on this machine changing code in your
+repository one action at a time, every change waiting on your yes.
+Python 3.9+.
+
+    python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
+
+The box is one `start` made over the repository (`--pile REPO`); the
+repository is DIR, or the folder you are in. It reads tasks, one a line; an
+empty line, or the end of input, ends it.
+
+What the pile does, so the model doesn't have to:
+
+- **The kernel looks first.** Before the model's first step, the task's
+  words are bitten from the box (Willow's indexed-bite), and the places that
+  hold them are its first thing read. `Search` is the same bite, any time.
+- **A reply is one action, by grammar.** The model's reply is asked for in
+  one JSON shape of seven (Search, Read, Glob, Edit, Write, Bash, Done), so
+  the server's grammar holds a small model to a well-formed call.
+- **Willow's hooks, around every call**, as Claude Code calls them (JSON on
+  standard input; exit 2 blocks, with its reason, which the model is told):
+  hook-guard (never the key, never a write into the box), hook-leaks (no
+  key or password written or run), hook-read-first (no edit to a file not
+  read as it now is), hook-errors (the third same failure is named, not
+  retried), hook-impact (before an edit, every place that names the file).
+  A hook that fails any other way blocks the call.
+- **What the model is shown** goes through Willow's privacy first: personal
+  numbers and keys in a file or a command's output are withheld.
+- **A file read again unchanged** isn't shown again: the model is told it
+  has those lines, and to edit or be done.
+- **The same reply three times running, or the same action a fourth time in
+  a task**, ends the task, said.
+
+Edit, Write and Bash show you the change or the command and wait for your
+`y`; anything else is no, and the model is told. Search, Read and Glob only
+read, inside the repository. Every path is the repository's.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import sys
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+import tools
+
+TOOLS = ("Search", "Read", "Glob", "Edit", "Write", "Bash", "Done")
+#: what each action takes, beside its "why"
+ARGS = {
+    "Search": {"words": {"type": "string"}},
+    "Read": {"path": {"type": "string"}, "from": {"type": "integer"}},
+    "Glob": {"pattern": {"type": "string"}},
+    "Edit": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}},
+    "Write": {"path": {"type": "string"}, "content": {"type": "string"}},
+    "Bash": {"command": {"type": "string"}},
+    "Done": {"say": {"type": "string"}},
+}  # fmt: skip
+OPTIONAL = {"Read": {"from"}}
+#: each hook run before a call, and its arguments beyond `run`
+HOOKS = ("hook-guard", "hook-leaks", "hook-read-first", "hook-errors", "hook-impact")
+#: the steps kept whole in what the model is sent; older ones, a line each
+KEPT = 6
+#: the most passages the first look hands the model
+FIRST = 8
+#: the longest reply asked for
+MOST = 2048
+
+RULE = """You change code in a repository, one action at a time. Reply with one JSON action.
+
+Search {words}: the places in the repository that hold these words, by file and line.
+Read {path, from}: a file with its line numbers; from is the first line (1 if left out).
+Glob {pattern}: the files whose names match, like src/**/*.py.
+Edit {path, old, new}: replace old with new. old must occur once, copied exactly from Read.
+Write {path, content}: a new file, whole.
+Bash {command}: run one program with its arguments, in the repository. No shell: no pipes, no &&.
+Done {say}: the task is done, or can't be; say what you did in a sentence or two.
+
+Read a file before you Edit it, and again after an edit before the next one.
+Edit, Write and Bash wait for the person's yes; when they say no, don't ask again.
+"why" says in a few words why this is the next step. Paths are relative to the repository."""
+
+
+def shape() -> dict:
+    """The one action a reply is, as JSON schema: anyOf the seven."""
+    out = []
+    for t in TOOLS:
+        props = {
+            "why": {"type": "string"},
+            "tool": {"type": "string", "enum": [t]},
+            **ARGS[t],
+        }
+        need = [k for k in props if k not in OPTIONAL.get(t, ())]
+        out.append({"type": "object", "properties": props, "required": need,
+                    "additionalProperties": False})  # fmt: skip
+    return {"anyOf": out}
+
+
+def formats() -> list[dict]:
+    """response_format in the order tried (openai-compatible's): OpenAI's
+    json_schema, then llama.cpp's own form."""
+    return [
+        {"type": "json_schema", "json_schema": {"name": "action", "strict": True, "schema": shape()}},
+        {"type": "json_object", "schema": shape()},
+    ]  # fmt: skip
+
+
+def post(url: str, model: str, chat: list[dict], fmt: dict) -> str:
+    body = {"model": model, "messages": chat, "temperature": 0, "seed": 0,
+            "max_tokens": MOST, "response_format": fmt}  # fmt: skip
+    req = urllib.request.Request(
+        url.rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=900) as r:
+        doc = json.loads(r.read().decode("utf-8"))
+    return doc["choices"][0]["message"]["content"] or ""
+
+
+def action_of(reply: str) -> dict | None:
+    """The action a reply is, or None when it is none of the seven whole."""
+    try:
+        act = json.loads(reply)
+    except ValueError:
+        return None
+    if not isinstance(act, dict) or act.get("tool") not in TOOLS:
+        return None
+    t = act["tool"]
+    for k, kind in ARGS[t].items():
+        want = int if kind["type"] == "integer" else str
+        if k not in act:
+            if k not in OPTIONAL.get(t, ()):
+                return None
+        elif not isinstance(act[k], want) or isinstance(act[k], bool):
+            return None
+    return act
+
+
+def line_of(act: dict) -> str:
+    """The action in a few words: what the person sees, and older steps are."""
+    t = act["tool"]
+    what = {"Search": "words", "Read": "path", "Glob": "pattern", "Edit": "path",
+            "Write": "path", "Bash": "command", "Done": "say"}[t]  # fmt: skip
+    return f"{t.lower():<7}{' '.join(str(act[what]).split())[:100]}"
+
+
+class Seat:
+    """One sitting: the repository, its box, the pinned Willow, the model,
+    and where the person's answers come from (`answer`, input by default)."""
+
+    def __init__(self, repo, box, root, url, model, steps=25, answer=input, say=print):
+        import runtime
+
+        self.rt, self.repo, self.box, self.root = runtime, Path(repo).resolve(), Path(box).resolve(), root  # fmt: skip
+        self.url, self.model, self.steps = url, model, steps
+        self.answer, self.say = answer, say
+        self.session = uuid.uuid4().hex
+        self.privacy = runtime.load(root, runtime.PRIVACY, "willow_privacy")
+        self.withheld: dict = {}
+        self.fmt = 0  # which of formats() this server takes
+        self.first, self.step, self.seen_reads = "", 0, {}
+
+    # ── what the model is shown ──────────────────────────────────────────
+
+    def shown(self, text: str) -> str:
+        return self.privacy.scrub(text, self.withheld)
+
+    def places(self, words: str) -> str:
+        doc = self.rt.read(self.box, words)
+        if doc["state"] == "refused":
+            return tools.problem(
+                "The search was refused: " + (doc["why"] or doc["said"]).strip()
+            )
+        served = [s for s in doc.get("served", []) if not s.get("echo")]
+        if not served:
+            return (
+                "Nothing in the repository holds those words. Try other words, or Glob."
+            )
+        return "\n\n".join(
+            f"{s['where']}\n{tools.clip(s['text'], 600)}" for s in served[:FIRST]
+        )
+
+    # ── the hooks ────────────────────────────────────────────────────────
+
+    def hook(self, name: str, event: str, call: dict) -> tuple[int, str, str]:
+        args = {"hook-guard": ["--box", self.box, "--also", self.rt.beside_path(self.box)],
+                "hook-leaks": []}.get(name, ["--box", self.box])  # fmt: skip
+        script = f"adapters/stdlib/{name}/{name.replace('-', '_')}.py"
+        doc = {
+            "session_id": self.session,
+            "hook_event_name": event,
+            "cwd": str(self.repo),
+            **call,
+        }
+        got = self.rt.willow(
+            script, "run", *args, root=self.root, input=json.dumps(doc)
+        )
+        return got.returncode, got.stdout, got.stderr
+
+    def before(self, name: str, given: dict) -> tuple[str | None, list[str]]:
+        """(why it is blocked, or None; what the hooks say beside it). A block
+        is said to the person too."""
+        blocked, notes = self.held(name, given)
+        if blocked:
+            self.say(f"  blocked {blocked.splitlines()[0][:140]}")
+        return blocked, notes
+
+    def held(self, name: str, given: dict) -> tuple[str | None, list[str]]:
+        notes = []
+        for h in HOOKS:
+            code, out, err = self.hook(
+                h, "PreToolUse", {"tool_name": name, "tool_input": given}
+            )
+            if code == 2:
+                return f"{h} blocked it: {err.strip() or 'no reason given'}", notes
+            if code != 0:
+                return f"{h} failed (exit {code}), so it wasn't run", notes
+            try:
+                said = json.loads(out) if out.strip() else {}
+            except ValueError:
+                said = {}
+            o = said.get("hookSpecificOutput", {}) if isinstance(said, dict) else {}
+            if isinstance(o, dict) and o.get("permissionDecision") == "deny":
+                return (
+                    f"{h} blocked it: {o.get('permissionDecisionReason', '')}".strip(),
+                    notes,
+                )
+            if isinstance(o, dict) and isinstance(o.get("additionalContext"), str):
+                notes.append(o["additionalContext"])
+        return None, notes
+
+    # ── the person's yes ─────────────────────────────────────────────────
+
+    def allowed(self, show: str) -> bool:
+        self.say(show)
+        try:
+            return self.answer("  allow? [y/N] ").strip().lower() == "y"
+        except EOFError:
+            return False
+
+    # ── one action ───────────────────────────────────────────────────────
+
+    def act(self, a: dict) -> str:
+        t, repo = a["tool"], self.repo
+        if t == "Search":
+            return self.places(a["words"])
+        if t == "Glob":
+            blocked, _ = self.before(
+                "Glob", {"pattern": a["pattern"], "path": str(repo)}
+            )
+            return blocked or tools.glob(repo, a["pattern"])
+        p = (
+            tools.inside(repo, a.get("path", ""))
+            if t in ("Read", "Edit", "Write")
+            else None
+        )
+        if t in ("Read", "Edit", "Write") and p is None:
+            return tools.problem(f"{a['path']!r} is not a file of this repository.",
+                                 "Give a path relative to the repository.")  # fmt: skip
+        if t == "Read":
+            start = a.get("from", 1)
+            now = p.read_bytes() if p.is_file() else None
+            last = self.seen_reads.get((str(p), start))
+            if (
+                now is not None
+                and last
+                and last[0] == now
+                and self.step - last[1] < KEPT
+            ):
+                return (f"You read {a['path']} from line {start} a step or two ago, and it "
+                        "hasn't changed: its lines are above. Edit it now, or Done.")  # fmt: skip
+            blocked, _ = self.before("Read", {"file_path": str(p)})
+            if blocked:
+                return blocked
+            if now is not None:
+                self.seen_reads[(str(p), start)] = (now, self.step)
+            return tools.read(repo, a["path"], start)
+        if t == "Edit":
+            given = {
+                "file_path": str(p),
+                "old_string": a["old"],
+                "new_string": a["new"],
+            }
+            after, why = tools.edited(repo, a["path"], a["old"], a["new"])
+            if after is None:
+                return why
+            blocked, notes = self.before("Edit", given)
+            if blocked:
+                return blocked
+            before = p.read_text(encoding="utf-8")
+            if not self.allowed(diff(a["path"], before, after)):
+                return "The person said no to this edit. Don't make it again; Done, or another way."
+            p.write_text(after, encoding="utf-8")
+            return "\n".join(
+                [f"Edited {a['path']}. Read it again before another edit.", *notes]
+            )
+        if t == "Write":
+            blocked, notes = self.before(
+                "Write", {"file_path": str(p), "content": a["content"]}
+            )
+            if blocked:
+                return blocked
+            before = p.read_text(encoding="utf-8") if p.is_file() else ""
+            if not self.allowed(diff(a["path"], before, a["content"])):
+                return "The person said no to this file. Don't write it again; Done, or another way."
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(a["content"], encoding="utf-8")
+            return "\n".join([f"Wrote {a['path']}.", *notes])
+        if t == "Bash":
+            argv, why = tools.argv_of(a["command"])
+            if argv is None:
+                return why
+            blocked, _ = self.before("Bash", {"command": a["command"]})
+            if blocked:
+                return blocked
+            if not self.allowed(f"  $ {a['command']}"):
+                return "The person said no to this command. Don't run it again; Done, or another way."
+            code, out = tools.run(repo, argv)
+            self.hook("hook-errors", "PostToolUse",
+                      {"tool_name": "Bash", "tool_input": {"command": a["command"]}, "exit_code": code})  # fmt: skip
+            return f"exit {code}\n{out}"
+        return tools.problem(f"There is no {t}.")
+
+    # ── a task ───────────────────────────────────────────────────────────
+
+    def ask(self, chat: list[dict]) -> str:
+        last = None
+        for i, fmt in enumerate(formats()[self.fmt :], self.fmt):
+            try:
+                reply = post(self.url, self.model, chat, fmt)
+                self.fmt = i
+                return reply
+            except urllib.error.HTTPError as e:
+                said = e.read().decode("utf-8", "replace")
+                last = e
+                if "response_format" not in said:
+                    raise
+        raise last
+
+    def chat(self, task: str, steps: list[tuple[str, str, str]]) -> list[dict]:
+        """What the model is sent: the rule, the task with where the kernel
+        found its words (never as a step of the model's own, which a small
+        model copies), then its steps, the older a line each."""
+        opening = f"{task}\n\nWhere the repository holds its words:\n\n{self.first}"
+        out = [
+            {"role": "system", "content": RULE},
+            {"role": "user", "content": opening},
+        ]
+        old, kept = steps[:-KEPT] if len(steps) > KEPT else [], steps[-KEPT:]
+        if old:
+            out.append({"role": "user", "content": "Done before, a line a step:\n"
+                        + "\n".join(f"{line} → {seen.splitlines()[0][:80] if seen else ''}"
+                                    for _, line, seen in old)})  # fmt: skip
+        for reply, _, seen in kept:
+            out += [{"role": "assistant", "content": reply},
+                    {"role": "user", "content": "Result:\n" + seen}]  # fmt: skip
+        return out
+
+    def task(self, task: str) -> int:
+        self.first = first = self.shown(self.places(task))
+        n = 0 if first.startswith("Nothing") else len(first.split("\n\n"))
+        self.say(
+            f"  {'look':<7}{n or 'no'} place{'' if n == 1 else 's'} hold its words"
+        )
+        steps: list[tuple[str, str, str]] = []
+        self.seen_reads: dict = {}
+        asked: dict = {}
+        same = 0
+        for self.step in range(self.steps):
+            try:
+                reply = self.ask(self.chat(task, steps))
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                self.say(
+                    f"  the model didn't answer: {self.url} ({e.__class__.__name__})"
+                )
+                return 42
+            same = same + 1 if steps and steps[-1][0] == reply else 1
+            if same >= 3:
+                self.say("  stopped: the model gave the same reply three times running")
+                return 42
+            act = action_of(reply)
+            if act is None:
+                seen = tools.problem("That reply wasn't one action.",
+                                     "Reply with one JSON action, as the rule says.")  # fmt: skip
+                steps.append((reply, "(not an action)", seen))
+                self.say("  (a reply that wasn't an action)")
+                continue
+            if act["tool"] == "Done":
+                self.say(f"  done   {act['say']}")
+                return 0
+            key = json.dumps(
+                {k: v for k, v in act.items() if k != "why"}, sort_keys=True
+            )
+            asked[key] = asked.get(key, 0) + 1
+            if asked[key] > 3:  # the hooks have had their word on the third
+                self.say("  stopped: the model asked for the same action a fourth time")
+                return 42
+            self.say(f"  {line_of(act)}")
+            seen = self.shown(self.act(act))
+            steps.append((reply, line_of(act), seen))
+        self.say(f"  stopped after {self.steps} steps; nothing more was done")
+        return 42
+
+    def sit(self) -> int:
+        self.say(f"rat code in {self.repo}, {self.model} at {self.url}.\n"
+                 "A task a line; an empty line ends it.")  # fmt: skip
+        code = 0
+        while True:
+            try:
+                line = self.answer("> ")
+            except EOFError:
+                break
+            if not line.strip():
+                break
+            code = self.task(line.strip())
+        if self.withheld:
+            self.say("withheld from the model by privacy: "
+                     + ", ".join(f"{n} {k}" for k, n in sorted(self.withheld.items())))  # fmt: skip
+        return code
+
+
+def diff(path: str, before: str, after: str) -> str:
+    lines = difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
+                                 f"a/{path}", f"b/{path}")  # fmt: skip
+    return "".join(
+        "  " + s if s.endswith("\n") else "  " + s + "\n" for s in lines
+    ).rstrip("\n")
+
+
+def main(argv: list[str]) -> int:
+    import runtime
+
+    o = runtime.options(argv, {"--box", "--url", "--model", "--repo", "--steps"})
+    usage = "code --box BOX --url URL --model NAME [--repo DIR] [--steps N]"
+    if o is None or not {"--box", "--url", "--model"} <= set(o):
+        return runtime.refuse(usage)
+    if not o.get("--steps", "25").isdigit() or int(o.get("--steps", "25")) < 1:
+        return runtime.refuse(usage)
+    box, repo = Path(o["--box"]).resolve(), Path(o.get("--repo", ".")).resolve()
+    if not (box / "kernel.json").is_file():
+        return runtime.refuse(
+            f"{box} is not a box: start --box BOX --pile REPO makes one"
+        )
+    if not repo.is_dir():
+        return runtime.refuse(f"{repo} is not a folder")
+    if not runtime.on_this_machine(o["--url"]):
+        return runtime.refuse(f"{o['--url']} is not on this machine; nothing was sent")
+    try:
+        root = runtime.pinned_root()
+    except ValueError as e:
+        print(
+            f"refused: the Willow pin doesn't hold, so nothing ran: {e}",
+            file=sys.stderr,
+        )
+        return runtime.PIN_FAILED
+    seat = Seat(repo, box, root, o["--url"], o["--model"], int(o.get("--steps", "25")))
+    return seat.sit()

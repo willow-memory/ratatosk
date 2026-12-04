@@ -4,6 +4,12 @@
   "commit": "7ff624d7ba317c79bf5c32be760ad233bf7197bd",
   "add_ons": [
     "batch-ask",
+    "habits",
+    "hook-errors",
+    "hook-guard",
+    "hook-impact",
+    "hook-leaks",
+    "hook-read-first",
     "index-cache",
     "indexed-bite",
     "local-model",
@@ -62,6 +68,18 @@
     "adapters/stdlib/sentence-check/NOTICE": "1c09cf74031779ce43c5e62aa07ba9cf16957329126b9ed336e41a0e942041e7",
     "adapters/stdlib/sentence-check/README.md": "0b57f011e6ceaaa05e0f0386ea1a585154255d1941dd3c646718c7c45256c660",
     "adapters/stdlib/sentence-check/example-boxes.json": "4a4efba431ebb69f24a398966913febd71de39b2e8d429e4671e5432a5286aec",
-    "adapters/stdlib/sentence-check/sentence_check.py": "6b3dbcd1021273412def988e69aef62ff9db7c5ad5c2cd9c608e54913f12780f"
+    "adapters/stdlib/sentence-check/sentence_check.py": "6b3dbcd1021273412def988e69aef62ff9db7c5ad5c2cd9c608e54913f12780f",
+    "adapters/stdlib/habits/README.md": "bdb31d5faf0e4060497b22f456164178d48ed7612e5e8bcf1584bc18e6513ef4",
+    "adapters/stdlib/habits/habits.py": "c4796fb850c5fdc9060191b30cfafda31ecce85c1b5558786dae90acca74b50f",
+    "adapters/stdlib/hook-errors/README.md": "8540171325d53156b689dfc0d883f6e8df2c0d1a4059da1ac729480b5bab3870",
+    "adapters/stdlib/hook-errors/hook_errors.py": "9d25a4f19afee3b7427c6ecc1758c53dc82796c9096b08a0b528d7010a28d121",
+    "adapters/stdlib/hook-guard/README.md": "3ca9ae3b93e2deb54abf62bcdb3a66e944fdd2bbb1745fdf86ddcdaa5c459a29",
+    "adapters/stdlib/hook-guard/hook_guard.py": "eff52ab6578242497621a0c356872780ab3de194f5ce133c800be03372130168",
+    "adapters/stdlib/hook-impact/README.md": "deacc8576f0758df005409e59fbbc23bfbb7023b73d36393e5c1fc134503aecf",
+    "adapters/stdlib/hook-impact/hook_impact.py": "e71e45029b74773a6508498e78d976303bdee7f81ad88da75b1ba42d9a79c88e",
+    "adapters/stdlib/hook-leaks/README.md": "5c28aa0900a31682310068adfe709e4704cc0a106d5a719d2f9d911fbfab6223",
+    "adapters/stdlib/hook-leaks/hook_leaks.py": "f76462427437bcfa3e3e7332f8a194cbee8dc73a683d1901d194f6e8e4eb471a",
+    "adapters/stdlib/hook-read-first/README.md": "d3199728f3d54fa566b0b9ccdd4316e9dd4c9fc5b345091e5cd6e3864dc45fa2",
+    "adapters/stdlib/hook-read-first/hook_read_first.py": "5df129c28ecca8e1b946886d951e0183826cba5453ff1f26a02786f3515c5011"
   }
 }

@@ -96,6 +96,54 @@ answers were proposed, each citing the passage that held it, and the one
 that cited the wrong passage was struck. (The model loaded inside rat is
 not shaped yet: Willow's in-process asks its own way.)
 
+## Code with it
+
+    python runtime.py start --box ~/proj-box --key ~/rat-key --pile ~/proj
+    cd ~/proj
+    python ~/rat/runtime.py code --box ~/proj-box \
+        --url http://127.0.0.1:11434/v1 --model qwen2.5-coder:7b
+
+`code` is a seat in your repository: you type a task, and a model on this
+machine works it one action at a time, Search, Read, Glob, Edit, Write,
+Bash or Done, until it says it is done. Each edit is shown to you as a
+diff, each new file as one, and each command as it will run, and nothing
+happens until you type `y`.
+
+    > raise the retry limit to 5
+      look   3 places hold its words
+      read   src/net.py
+      edit   src/net.py
+      --- a/src/net.py
+      +++ b/src/net.py
+      @@ -1,4 +1,4 @@
+      -RETRY_LIMIT = 3
+      +RETRY_LIMIT = 5
+      allow? [y/N] y
+      done   Raised the retry limit to 5.
+
+The work that doesn't need a model is done without one, so a smaller model
+can sit here:
+
+- **The kernel looks first.** The task's words are bitten from the box before
+  the model's first step, and the places that hold them are what it reads
+  first. `Search` is the same bite.
+- **Each reply is one action, held by grammar.** The server is asked for one
+  of seven JSON shapes, so a small model can't send a broken call.
+- **Willow's hooks hold every call**, called as Claude Code calls them:
+  hook-guard (never your key, never a write into the box), hook-leaks (no
+  key or password written or run), hook-read-first (no edit to a file it
+  hasn't read as it now is), hook-errors (the third same failure is blocked
+  and named), and hook-impact (before an edit, the places in your files that
+  name it). A block is said to you and to the model.
+- **Privacy first**: what a file or a command shows the model goes through
+  Willow's privacy, so personal numbers and keys are withheld.
+- **No shell, no way out**: a command is one program and its arguments, and
+  every path is the repository's.
+- **A file read again unchanged** isn't shown again: the model is told it
+  has those lines, and to edit or be done.
+- **The same reply three times running, or the same action a fourth time in
+  a task** (the hooks have had their word on the third), ends the task, said.
+
 ## Whether a model is still the one you trusted
 
     python runtime.py model add --box ~/rat-box --weights ~/models/qwen.gguf \
