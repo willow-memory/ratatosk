@@ -1,7 +1,7 @@
 {
   "_what": "The Willow rat runs on: its commit, the add-ons it runs, and every file of them by SHA-256. willow_pin.py refuses a Willow whose files differ; repin is the one way to move it.",
   "willow": "https://github.com/willow-memory/Willow",
-  "commit": "cf82b188507497befd05e31b8cf8725ede03e9e7",
+  "commit": "98bf063a4ec68cd4d2089dd8907d5a1d391a021e",
   "add_ons": [
     "batch-ask",
     "fix-book",
@@ -23,6 +23,7 @@
     "same-way",
     "sentence-check",
     "starter-words",
+    "suspects",
     "weights-card",
     "weights-pin"
   ],
@@ -87,6 +88,9 @@
     "adapters/stdlib/hook-checks/hook_checks.py": "f3c7c780c6b909c898d51e7d4b6b244938cfe7005f530d86153688f489e76c61",
     "adapters/stdlib/fix-book/README.md": "cd8064161c319a9265a05564ef32ada13e3c08fc58505f47a8219dbe0a2d0833",
     "adapters/stdlib/fix-book/fix_book.py": "899808d1232d57801d27b2374f7763c22ace1eb066d9e9addbcd6dc34661623a",
-    "adapters/stdlib/fix-book/starter.json": "4b6dab601165fd263aebdaf99cc5170c4d7ce2ddbea8bf0b42b75026e7d202ff"
+    "adapters/stdlib/fix-book/starter.json": "4b6dab601165fd263aebdaf99cc5170c4d7ce2ddbea8bf0b42b75026e7d202ff",
+    "adapters/stdlib/suspects/README.md": "6f0d135fc1d93d6f3a8e2bcf27c49ae4d7addfce3dcae524616bf4d7e8f1e14e",
+    "adapters/stdlib/suspects/suspects.py": "13a2ffb0ac344244852b56ec15fd8aa202495c21a9b584958e6ecaab05448d39",
+    "adapters/stdlib/suspects/suspects_trace.py": "8fc05fc9846fab1d7ea0f4c26c562936a3cb8f1115449521fba635168352c6f6"
   }
 }

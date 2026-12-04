@@ -13,6 +13,9 @@ answers with that function, fixed. Everything else is code:
   function: the deepest frame of the repository's own code in its trail
   (`src/client.py:8: in make_client`), or, when a value is wrong and the trail
   stops in the test, a function the failing line calls (`seconds_to_ms(2)`).
+- **When no trail places it.** Willow's suspects ranks the functions the
+  failing tests ran and the passing ones didn't; the first is the task, and
+  the next two follow when no try fixes it.
 - **In what order.** A function in a file another target's file imports goes
   first, so a wrong value from below is fixed before what uses it.
 - **What it reads.** The functions it calls from the repository and the
@@ -63,6 +66,7 @@ import tools
 
 HOOK_CHECKS = seat.HOOK_CHECKS
 BOOK = "adapters/stdlib/fix-book/fix_book.py"
+SUSPECTS = "adapters/stdlib/suspects/suspects.py"
 TASK = "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE."
 ASK = "Reply with the whole function, fixed, in one ```python block, and nothing else."
 #: the most tasks one fix runs
@@ -141,6 +145,7 @@ class Target:
         self.repo, self.p, self.name, self.failure = repo, p, fn.name, failure
         self.test = test  # the failing test this task came from
         self.up: list[Target] = []  # the functions above it in the trail, nearest first
+        self.why = ""  # why it is next, when it is in another target's up
         self.first, self.last = span(fn)
 
     @property
@@ -507,6 +512,43 @@ class Fix:
             self.keep(t, was, textwrap.dedent(chosen))
         return True
 
+    def suspected(self, said: str, done: set) -> list[Target]:
+        """When no trail places a failure: Willow's suspects, the functions
+        the failing tests ran and the passing ones didn't, as one target and
+        the next ones as its up, each given the first failure."""
+        py = ["--python", self.s.python] if self.s.python else []
+        got = self.s.rt.willow(SUSPECTS, "--repo", self.s.repo, *py, "--json",
+                               *self.tests, root=self.s.root)  # fmt: skip
+        if got.returncode == 2:
+            self.s.say(f"  suspects {got.stderr.strip()}")
+        if got.returncode != 0:
+            return []
+        first = failures(said)
+        failure = "\n".join(first[0][1]).strip() if first else said.strip()
+        out: list[Target] = []
+        ranks: list[dict] = []
+        for g in json.loads(got.stdout):
+            p = tools.inside(self.s.repo, g["path"])
+            fn = next((f for f in defs(p) if f.name == g["name"]
+                       and span(f)[0] == g["line"]), None) if p and p.is_file() else None  # fmt: skip
+            if fn is None or (p, fn.name) in done:
+                continue
+            t = Target(self.s.repo, p, fn, failure)
+            t.why = f"{t.name} is the next suspect"
+            out.append(t)
+            g["at"] = f"{t.name} in {t.rel}:{t.first}"
+            ranks.append(g)
+        if not out:
+            return []
+        self.s.say(
+            "  trail  places no failure; the suspects, by the tests that ran them:"
+        )
+        for g in ranks[: UP + 1]:
+            self.s.say(f"         {g['score']:.2f}  {g['at']}  ({g['failed']} failing "
+                       f"ran it, {g['passed']} passing)")  # fmt: skip
+        out[0].up = out[1 : UP + 1]
+        return out[:1]
+
     def book(self, t: Target) -> list[tuple[str, str, bool]]:
         """(what it is, function, whether a starter shape) of each fix
         fix-book replays on this one: the kept rows, then the starter shapes."""
@@ -562,6 +604,8 @@ class Fix:
                 return 0
             ts = [t for t in targets(self.s.repo, said) if (t.p, t.name) not in done]
             if not ts:
+                ts = self.suspected(said, done)
+            if not ts:
                 say("  what fails lands in no function of the repository's own code")
                 return 42
             t = ts[0]
@@ -570,7 +614,9 @@ class Fix:
             for above in t.up if not fixed and self.unfixed else []:
                 if (above.p, above.name) in done:
                     continue
-                say(f"  up     no try fixed {t.name}; {above.name} calls it")
+                say(
+                    f"  up     no try fixed {t.name}; {above.why or above.name + ' calls it'}"
+                )
                 done.add((above.p, above.name))
                 fixed = self.one(above)
                 if fixed or not self.unfixed:

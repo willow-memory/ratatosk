@@ -227,6 +227,40 @@ def test_no_try_fixes_where_it_lands_so_up_the_trail_to_its_caller(tmp_path, ser
     assert len(server.sent) == 6
 
 
+def test_a_failure_no_trail_places_goes_to_the_suspects(tmp_path, server):
+    """The assert names only the test; the tests that ran a function and
+    failed, against the ones that passed, say where to look."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text(
+        "def cents(amount):\n    return round(amount * 10)\n\n\n"
+        "def label(amount):\n    return f'${amount:.2f}'\n"
+    )
+    (r / "test_money.py").write_text(
+        "import unittest\n\nimport money\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_cents(self):\n        to = money.cents\n        self.assertEqual(to(2.5), 250)\n\n"
+        "    def test_label(self):\n        self.assertEqual(money.label(2.5), '$2.50')\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    server.replies = [
+        "```python\ndef cents(amount):\n    return round(amount * 100)\n```"
+    ] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "trail  places no failure; the suspects, by the tests that ran them:" in out
+    assert "1.00  cents in money.py:1  (1 failing ran it, 0 passing)" in out
+    assert "label" not in out.split("task")[0], "label ran only in a passing test"
+    assert "task   cents in money.py:1" in out
+    assert "amount * 100" in (r / "money.py").read_text()
+    assert "self.assertEqual(to(2.5), 250)" in server.sent[0]["messages"][0]["content"]
+
+
 def test_your_no_doesn_t_walk_up(tmp_path, server):
     r = tmp_path / "repo"
     r.mkdir()
