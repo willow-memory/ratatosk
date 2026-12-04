@@ -207,4 +207,5 @@ def test_the_pin_rat_carries_holds():
         "local-model",
         "model-window",
         "openai-compatible",
+        "starter-words",
     ]

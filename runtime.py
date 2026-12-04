@@ -1,6 +1,8 @@
 """runtime.py: rat's one runtime. Python 3.9+.
 
     python runtime.py check
+    python runtime.py start --box BOX --key FILE [--pile FOLDER] [--from NAME=FOLDER ...]
+                            [--words FILE]
     python runtime.py servers [--url URL ...]
     python runtime.py window --url URL --model NAME [--ctx N]
     python runtime.py ask --box DIR [--url URL ...] [--model NAME ...]
@@ -11,6 +13,14 @@ willow.pin.json pins (willow_pin.default_root), never a checkout as it
 happens to be, and nothing runs when a pinned file differs:
 
 check    the pin holds: Willow's git has the commit, and its files hash to it.
+start    makes your box the first time, by the kernel's own `init`: your
+         folder read where it is (`--pile`, or `--from` for several places),
+         never copied; with neither, a new folder beside the box (BOX-files).
+         The kernel writes your seal key at `--key`, and nothing here reads
+         it. Without `--words`, Willow's starter list is copied beside the
+         box (BOX-words.txt) for you to edit. A box, key or words list
+         that is there already is refused: laid again beside, never over,
+         and nothing of a start that fails is left behind.
 servers  the model servers running on this machine, and what each offers
          (Willow's local-model).
 window   the window a model runs with, as its own server says it (Willow's
@@ -31,11 +41,29 @@ doesn't hold, as do the others, since nothing runs on a Willow that differs.
 
 from __future__ import annotations
 
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import willow_pin
+
+ALIVE, ESCALATE, REFUSED = 0, 42, 2
+
+#: `python SCRIPT ARGS`, but with the script's compiled code kept between
+#: runs (osier's): Python compiles a script it is handed from source every
+#: time and keeps a module's, so the script is loaded as `__main__` from its
+#: file by the loader that reads and writes __pycache__
+LAUNCH = (
+    "import importlib.util as u,os,sys;"
+    "p=sys.argv[1];sys.argv=sys.argv[1:];"
+    "os.path.isfile(p) or (print(sys.executable+': can'+chr(39)+'t open file '+repr(p),"
+    "file=sys.stderr),sys.exit(2));"
+    "sys.path[0]=os.path.dirname(os.path.abspath(p));"
+    "s=u.spec_from_file_location('__main__',os.path.abspath(p));m=u.module_from_spec(s);"
+    "sys.modules['__main__']=m;s.loader.exec_module(m)"
+)
 
 #: each verb, and the pinned Willow script that answers it
 VERBS = {
@@ -46,25 +74,141 @@ VERBS = {
 PIN_FAILED = 1
 
 
-def willow(script: str, *args: str, **run) -> subprocess.CompletedProcess:
-    """SCRIPT of the pinned Willow, run with ARGS by this Python. Raises
-    ValueError, naming each file, when the pin doesn't hold."""
+def willow(
+    script: str, *args, root: Path | None = None, **run
+) -> subprocess.CompletedProcess:
+    """SCRIPT of the pinned Willow (ROOT, once checked), run with ARGS by
+    this Python. Raises ValueError, naming each file, when the pin doesn't
+    hold."""
+    root = pinned_root() if root is None else root
+    return subprocess.run(
+        [sys.executable, "-c", LAUNCH, str(root / script), *map(str, args)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, encoding="utf-8", check=False, **run,
+    )  # fmt: skip
+
+
+def refuse(why: str) -> int:
+    print(f"refused: {why}", file=sys.stderr)
+    return REFUSED
+
+
+def beside(box: Path) -> Path:
+    """Where rat keeps what is the box's but not in it: BOX.rat."""
+    d = beside_path(box)
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def options(argv: list[str], takes: set, many: set = frozenset()) -> dict | None:
+    """--NAME VALUE pairs, each once but those in MANY; None when any isn't."""
+    o: dict = {n: [] for n in many}
+    it = iter(argv)
+    for a in it:
+        v = next(it, None)
+        if v is None or a not in takes | many or (a in o and a not in many):
+            return None
+        if a in many:
+            o[a].append(v)
+        else:
+            o[a] = v
+    return o
+
+
+def start(argv: list[str]) -> int:
+    o = options(argv, {"--box", "--key", "--pile", "--words"}, {"--from"})
+    if o is None or "--box" not in o or "--key" not in o:
+        return refuse("start --box BOX --key FILE [--pile FOLDER] [--from NAME=FOLDER ...] "
+                      "[--words FILE]")  # fmt: skip
+    box, key = Path(o["--box"]).resolve(), Path(o["--key"]).resolve()
+    for p in (box, key, beside_path(box)):
+        if p.exists():
+            return refuse(
+                f"{p} is there already; a box is laid again beside, never over"
+            )
+    if not box.parent.is_dir():
+        return refuse(f"{box.parent} is not a folder")
+    try:
+        root = pinned_root()
+    except ValueError as e:
+        return refuse(f"the Willow pin doesn't hold, so nothing was made: {e}")
+    pile = Path(o["--pile"]).resolve() if "--pile" in o else None
+    if pile is not None and not pile.is_dir():
+        return refuse(f"{pile} is not a folder")
+    made_pile = None
+    if pile is None and not o["--from"]:
+        made_pile = pile = box.with_name(box.name + "-files")
+        if pile.exists():
+            return refuse(f"{pile} is there already; name it with --pile to read it")
+    made_words, words = None, Path(o["--words"]).resolve() if "--words" in o else None
+    if words is not None and not words.is_file():
+        return refuse(f"{words} is not a file")
+    if words is None:
+        words = box.with_name(box.name + "-words.txt")
+        if words.exists():
+            return refuse(f"{words} is there already; name it with --words to use it")
+        got = willow("adapters/stdlib/starter-words/starter.py", "copy", "--to", words,
+                     root=root)  # fmt: skip
+        if got.returncode != ALIVE:
+            return refuse(
+                f"starter-words refused: {(got.stderr or got.stdout).strip()}"
+            )
+        made_words = words
+    if made_pile is not None:
+        made_pile.mkdir()
+    argv = ["init", "--box", box, "--key", key, "--words", words]
+    argv += ["--pile", pile] if pile is not None else []
+    for f in o["--from"]:
+        argv += ["--from", f]
+    got = willow("kernel.py", *argv, root=root)
+    if got.returncode != ALIVE:  # nothing of this start is left behind
+        if made_words is not None:
+            made_words.unlink(missing_ok=True)
+        if made_pile is not None and not any(made_pile.iterdir()):
+            made_pile.rmdir()
+        if box.is_dir() and not (box / "record.jsonl").exists():
+            shutil.rmtree(box, ignore_errors=True)
+        return refuse(
+            f"the kernel refused the box: {(got.stderr or got.stdout).strip()}"
+        )
+    pin = willow_pin.load()
+    (beside(box) / "install.json").write_text(json.dumps({
+        "willow": pin["commit"], "add_ons": pin["add_ons"], "key": str(key),
+        "words": str(words)}, indent=1) + "\n")  # fmt: skip
+    me = "python runtime.py"
+    print(f"your box is {box}")
+    print(f"  your seal key is {key}: keep it; nothing here reads it")
+    if pile is not None:
+        print(f"  it reads {pile}{', made for you' if made_pile else ', where it is'}")
+    for f in o["--from"]:
+        print(f"  it reads {f.split('=', 1)[0]} where it is")
+    print(f"  your words list is {words}"
+          f"{' (a first-day copy: add your own words)' if made_words else ''}")  # fmt: skip
+    print(f"\nNext:\n  {me} servers\n  {me} ask --box {box} your question")
+    return ALIVE
+
+
+def beside_path(box: Path) -> Path:
+    return box.parent / (box.name + ".rat")
+
+
+def pinned_root() -> Path:
+    """The pinned Willow; raises ValueError naming each file that differs."""
     root = willow_pin.default_root()
     off = willow_pin.problems(root)
     if off:
         raise ValueError(f"{root}: " + "; ".join(off))
-    return subprocess.run(
-        [sys.executable, str(root / script), *args],
-        capture_output=True, text=True, encoding="utf-8", check=False, **run,
-    )  # fmt: skip
+    return root
 
 
 def main(argv: list[str]) -> int:
     if argv == ["check"]:
         return willow_pin.main(["check"])
+    if argv[:1] == ["start"]:
+        return start(argv[1:])
     if not argv or argv[0] not in VERBS:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
-        return 2
+        return REFUSED
     script, verb = VERBS[argv[0]]
     try:
         got = willow(script, verb, *argv[1:])

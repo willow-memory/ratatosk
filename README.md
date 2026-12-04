@@ -22,15 +22,23 @@ library and nothing else.
 
 You need Python 3.9 or newer and a Willow git checkout that has the commit
 [willow.pin.json](willow.pin.json) names, on any branch, beside this folder
-or where `WILLOW` says. rat runs four of Willow's files, and only as that
-commit has them: it copies them out of Willow's git into `~/.cache/rat`
-(`RAT_CACHE` for elsewhere), and nothing runs when they differ.
+or where `WILLOW` says. rat runs Willow's kernel and the add-ons the pin names, and only as that
+commit has them: a copy of it is made from Willow's git and kept there,
+and nothing runs when a pinned file differs. `python willow_pin.py follow`
+moves the pin to Willow's newest, keeping it only when `check.py` passes.
 
     python runtime.py check
 
-Make your box with Willow (its UI, or `kernel.py init`), and run a model
-server: Ollama, llama.cpp's `llama-server`, LM Studio or any of the others
-Willow's local-model knows.
+Then make your box, reading your folder where it is:
+
+    python runtime.py start --box ~/rat-box --key ~/rat-key --pile ~/notes
+
+Willow's kernel lays it, and writes your seal key at `--key`; nothing here
+reads it. Willow's starter words are copied beside the box for you to add
+your own to. A box, key or words list already there is never laid over.
+
+And run a model server: Ollama, llama.cpp's `llama-server`, LM Studio or any
+of the others Willow's local-model knows.
 
 ## Use it
 
