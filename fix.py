@@ -2,7 +2,7 @@
 Python 3.9+.
 
     python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--python PY]
-                          [--runs N] [TEST ...]
+                          [--runs N] [--model-only] [TEST ...]
 
 A small model is given one task and nothing else to do: THIS IS YOUR TASK.
 FIX THE BUG IN THIS CODE, the failure and the one function it lands in. It
@@ -40,6 +40,9 @@ answers with that function, fixed. Everything else is code:
   no run fixed, or a no, ends it.
 
 Willow's hook-guard and hook-leaks hold each change before you see it.
+
+`--model-only` asks the model alone, the book, code's own fix and the starter
+shapes left out: to measure what a model does by itself.
 """
 
 from __future__ import annotations
@@ -64,6 +67,7 @@ TASK = "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE."
 ASK = "Reply with the whole function, fixed, in one ```python block, and nothing else."
 #: the most tasks one fix runs
 TASKS = 10
+UP = 2  # how far up the trail a task goes when no try fixes where it lands
 SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
 FRAME = re.compile(r"^([\w./-]+\.py):(\d+): in (\w+)$")
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
@@ -136,6 +140,7 @@ class Target:
     def __init__(self, repo: Path, p: Path, fn, failure: str, test: str = ""):
         self.repo, self.p, self.name, self.failure = repo, p, fn.name, failure
         self.test = test  # the failing test this task came from
+        self.up: list[Target] = []  # the functions above it in the trail, nearest first
         self.first, self.last = span(fn)
 
     @property
@@ -164,7 +169,7 @@ def targets(repo: Path, said: str) -> list[Target]:
         frames = [(m.group(1), int(m.group(2)), m.group(3), i)
                   for i, s in enumerate(lines) if (m := FRAME.match(s))]  # fmt: skip
         failure = "\n".join(lines).strip()
-        hit = None
+        hit, found = None, []
         for path, n, fname, _ in reversed(frames):
             p = tools.inside(repo, path)
             if p is None or not p.is_file() or seat.is_test(p.relative_to(repo)):
@@ -177,10 +182,13 @@ def targets(repo: Path, said: str) -> list[Target]:
                 ),
                 None,
             )
-            if hit:
-                out.append(Target(repo, p, hit, failure, name))
-                break
-        if hit or not frames:
+            if hit and (p, hit.name) not in [(q.p, q.name) for q in found]:
+                found.append(Target(repo, p, hit, failure, name))
+        if found:
+            found[0].up = found[1 : UP + 1]
+            out.append(found[0])
+            continue
+        if not frames:
             continue
         # the trail stops in the test: a function its failing line calls
         path, n, _, i = frames[-1]
@@ -347,8 +355,10 @@ def leaf_first(repo: Path, ts: list[Target]) -> list[Target]:
 
 
 class Fix:
-    def __init__(self, s: seat.Seat, runs: int, tests: list[str]):
-        self.s, self.runs, self.tests = s, runs, tests
+    def __init__(
+        self, s: seat.Seat, runs: int, tests: list[str], model_only: bool = False
+    ):
+        self.s, self.runs, self.tests, self.model_only = s, runs, tests, model_only
         self.base: set[str] = set()
 
     def checks(self, rel: str) -> tuple[bool, str]:
@@ -425,12 +435,14 @@ class Fix:
     def one(self, t: Target) -> bool:
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
+        self.unfixed = False  # set when no try passed, not when you said no
         self.base = failed_ids(self.checks(t.rel)[1])  # what fails before any try
-        found = self.book(t)
+        found = [] if self.model_only else self.book(t)
         kept = [(f"book   {lb}", c) for lb, c, starter in found if not starter]
         own = [
             (f"code   '{o}' to '{n}'", c)
             for o, n, c in renamed(t.failure, t.source(), uses(t))
+            if not self.model_only
         ]
         shapes = [(f"shape  {lb}", c) for lb, c, starter in found if starter]
         got: list[
@@ -459,6 +471,7 @@ class Fix:
         passing = [t.put(c) for c, ok, _ in got if ok]
         if not passing:
             say(f"  no run fixed {t.name}; nothing was changed")
+            self.unfixed = True
             return False
         still = {t.put(c): masks(t.failure, c) for c, ok, _ in got if ok}
         left = {t.put(c): n for c, ok, n in got if ok}
@@ -553,7 +566,16 @@ class Fix:
                 return 42
             t = ts[0]
             done.add((t.p, t.name))
-            if not self.one(t):
+            fixed = self.one(t)
+            for above in t.up if not fixed and self.unfixed else []:
+                if (above.p, above.name) in done:
+                    continue
+                say(f"  up     no try fixed {t.name}; {above.name} calls it")
+                done.add((above.p, above.name))
+                fixed = self.one(above)
+                if fixed or not self.unfixed:
+                    break
+            if not fixed:
                 return 42
             n, said = self.failing()
             say(f"  now    {n} test{'' if n == 1 else 's'} fail")
@@ -564,11 +586,13 @@ def main(argv: list[str]) -> int:
     import runtime
 
     usage = ("fix --box BOX --url URL --model NAME [--repo DIR] [--python PY] [--runs N] "
-             "[TEST ...]")  # fmt: skip
-    opts, tests = [], []
+             "[--model-only] [TEST ...]")  # fmt: skip
+    opts, tests, model_only = [], [], False
     it = iter(argv)
     for a in it:
-        if a.startswith("--"):
+        if a == "--model-only" and not model_only:
+            model_only = True
+        elif a.startswith("--"):
             opts += [a, next(it, "")]
         else:
             tests.append(a)
@@ -607,4 +631,4 @@ def main(argv: list[str]) -> int:
     s = seat.Seat(
         repo, box, root, o["--url"], o["--model"], python=o.get("--python", "")
     )
-    return Fix(s, int(o.get("--runs", "3")), tests).go()
+    return Fix(s, int(o.get("--runs", "3")), tests, model_only).go()

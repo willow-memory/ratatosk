@@ -190,6 +190,71 @@ def test_two_bugs_in_one_file_and_the_fix_that_leaves_fewest_failing(tmp_path, s
     assert server.sent == []
 
 
+def test_no_try_fixes_where_it_lands_so_up_the_trail_to_its_caller(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "paint.py").write_text(
+        "def lookup(table, key):\n    return table[key]\n\n\n"
+        'def colour(name):\n    return lookup({"red": 1}, name.upper())\n'
+    )
+    (r / "test_paint.py").write_text(
+        'from paint import colour\n\n\ndef test_colour():\n    assert colour("Red") == 1\n'
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    same = "```python\ndef lookup(table, key):\n    return table[key]\n```"
+    right = (
+        '```python\ndef colour(name):\n    return lookup({"red": 1}, name.lower())\n```'
+    )
+    server.replies = [same] * 3 + [right] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    out = got.stdout
+    assert "task   lookup in paint.py:1" in out
+    assert "no run fixed lookup; nothing was changed" in out
+    assert "up     no try fixed lookup; colour calls it" in out
+    assert "task   colour in paint.py:5" in out
+    assert "name.lower()" in (r / "paint.py").read_text()
+    assert "book" not in out and "shape" not in out, "--model-only: the model alone"
+    assert len(server.sent) == 6
+
+
+def test_your_no_doesn_t_walk_up(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "paint.py").write_text(
+        "def lookup(table, key):\n    return table[key]\n\n\n"
+        'def colour(name):\n    return lookup({"red": 1}, name.upper())\n'
+    )
+    (r / "test_paint.py").write_text(
+        'from paint import colour\n\n\ndef test_colour():\n    assert colour("Red") == 1\n'
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    server.replies = [
+        "```python\ndef lookup(table, key):\n    return table.get(key, 1)\n```"
+    ] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="n\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 42 and "not changed" in got.stdout
+    assert "  up     " not in got.stdout and len(server.sent) == 3
+
+
 def test_your_no_keeps_nothing(bug, server):
     server.replies = [UNITS_FIXED] * 3
     fix(bug, server, "n")

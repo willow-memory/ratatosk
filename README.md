@@ -207,6 +207,26 @@ fix the wrong unit in nine runs. Once the 3B had fixed it and you had
 allowed it, the same bug again took no model at all, and neither did a new
 one of the same shape (`minutes * 6` where the test wanted `* 60`).
 
+## Bugs no one has seen
+
+    python plant.py make --lib LIB --to DIR --python PY [--each N]
+    python plant.py run --plants DIR --url URL --model NAME --python PY [--model-only]
+
+`plant.py` measures `rat fix` on bugs no one has seen, in code people
+wrote: modules of a Python 3.9 standard library (an extracted CPython
+source's `Lib`, run by a 3.9 interpreter), each with its own tests. It
+plants a bug by undoing a fix people make most (the starter shapes'
+counts), keeps the plants the module's tests catch, and gives each to `rat
+fix` blind, in a copy with a new box. `--model-only` measures the model
+alone, since a starter shape would undo its own plant. No CPython code is
+in rat.
+
+Two steps of `rat fix` came from it: when no try fixes the function a
+failure lands in, the next one up the trail, its caller, is the next task
+(a wrong argument surfaces in the function it is passed to); and
+`--model-only`, the model with the book, code's own fix and the shapes left
+out.
+
 ## Whether a model is still the one you trusted
 
     python runtime.py model add --box ~/rat-box --weights ~/models/qwen.gguf \
