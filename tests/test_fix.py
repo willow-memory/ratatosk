@@ -519,7 +519,7 @@ def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
     assert got.returncode == 0, got.stdout + got.stderr
     out = got.stdout
     assert "layered answers greedily, so one run, not 3" in out
-    assert "rat fix in" in out and "Coder-7B: 1 test fail" in out
+    assert "rat fix in" in out and "Coder-7B (a layer at a time): 1 test fail" in out
     assert "run 1  passes" in out and "run 2" not in out
     assert "amount * 100" in (r / "money.py").read_text()
     argv, chat = json.loads(heard.read_text())
@@ -530,14 +530,84 @@ def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
     assert chat[0]["role"] == "user" and "THIS IS YOUR TASK" in chat[0]["content"]
 
 
-def test_layered_or_a_url_never_both_nor_half(tmp_path):
+def test_half_a_model_or_none_is_refused(tmp_path):
     base = [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path]
-    for more in (["--url", "http://127.0.0.1:1/v1"],
+    for more in ([], ["--url", "http://127.0.0.1:1/v1"],
                  ["--layered", tmp_path, "--layers", tmp_path],
-                 ["--url", "http://127.0.0.1:1/v1", "--model", "m", "--layered", tmp_path,
-                  "--layers", tmp_path, "--layered-python", sys.executable]):  # fmt: skip
+                 ["--url", "http://127.0.0.1:1/v1", "--model", "m", "--layered", tmp_path]):  # fmt: skip
         got = subprocess.run([*base, *more], capture_output=True, text=True, cwd=ROOT)
         assert got.returncode == 2 and "--layered MODEL" in got.stderr, more
+
+
+def stand_in_layered(tmp_path, reply: str) -> tuple[Path, Path]:
+    """A stand-in for the Python that has AirLLM: it keeps what it heard."""
+    heard, stub = tmp_path / "heard.json", tmp_path / "airllm-python"
+    stub.write_text(
+        f"#!{sys.executable}\nimport json, sys\n"
+        f"open({str(heard)!r}, 'w').write(json.dumps([sys.argv[1:], json.load(sys.stdin)]))\n"
+        f"print(json.dumps({{'reply': {reply!r}}}))\n"
+    )
+    stub.chmod(0o755)
+    return stub, heard
+
+
+def money(tmp_path) -> Path:
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text("def cents(amount):\n    return round(amount * 10)\n")
+    (r / "test_money.py").write_text(
+        "from money import cents\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    return r
+
+
+RIGHT = "```python\ndef cents(amount):\n    return round(amount * 100)\n```"
+WRONG = "```python\ndef cents(amount):\n    return round(amount * 1)\n```"
+
+
+def ladder(tmp_path, server, stub) -> subprocess.CompletedProcess:
+    (tmp_path / "Coder-7B").mkdir()
+    (tmp_path / "layers").mkdir()
+    return subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "small", "--layered", tmp_path / "Coder-7B",
+         "--layers", tmp_path / "layers", "--layered-python", stub,
+         "--repo", tmp_path / "repo", "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+
+
+def test_the_ladder_climbs_only_when_no_run_of_the_small_model_fixes_it(
+    tmp_path, server
+):
+    r = money(tmp_path)
+    stub, heard = stand_in_layered(tmp_path, RIGHT)
+    server.replies = [WRONG] * 3
+    got = ladder(tmp_path, server, stub)
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "rat fix in" in out and "small: 1 test fail" in out
+    assert (
+        "climb  no run of small fixed cents; Coder-7B (a layer at a time) next" in out
+    )
+    assert out.count("  run 1  ") == 2 and out.count("  run 3  ") == 1, "3 small, 1 big"
+    assert "1 of 4 runs pass; 1 gave this fix" in out
+    assert "amount * 100" in (r / "money.py").read_text()
+    assert len(server.sent) == 3 and heard.is_file()
+
+
+def test_the_ladder_never_climbs_past_a_fix(tmp_path, server):
+    r = money(tmp_path)
+    stub, heard = stand_in_layered(tmp_path, RIGHT)
+    server.replies = [RIGHT] * 3
+    got = ladder(tmp_path, server, stub)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "  climb  " not in got.stdout and not heard.exists(), (
+        "the big one, never asked"
+    )
+    assert "amount * 100" in (r / "money.py").read_text()
 
 
 def test_layered_chat_refuses_a_split_that_isnt_whole(tmp_path):

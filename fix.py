@@ -1,8 +1,9 @@
 """fix.py: `rat fix`, failing tests made to pass one small task at a time.
 Python 3.9+.
 
-    python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--python PY]
-                          [--runs N] [--model-only] [TEST ...]
+    python runtime.py fix --box BOX [--url URL --model NAME]
+                          [--layered MODEL --layers DIR --layered-python PY]
+                          [--repo DIR] [--python PY] [--runs N] [--model-only] [TEST ...]
 
 A small model is given one task and nothing else to do: THIS IS YOUR TASK.
 FIX THE BUG IN THIS CODE, the failure and the one function it lands in. It
@@ -49,6 +50,10 @@ server, a model too big for this machine's memory, run a layer at a time
 from disk by Willow's layered add-on, in PY (the Python that has AirLLM),
 from the split `layered.py split` made. It answers greedily, so it is asked
 once a task.
+
+**A ladder.** Given both, the server's model is asked first, N runs; only
+a task none of its runs fixes climbs to the layered one, asked once. A
+small fast model takes what it can, and the big slow one only the rest.
 
 `--model-only` asks the model alone, the book, code's own fix and the starter
 shapes left out: to measure what a model does by itself.
@@ -396,11 +401,15 @@ class Fix:
         runs: int,
         tests: list[str],
         model_only: bool = False,
-        ask=None,
+        rungs=None,
     ):
         self.s, self.runs, self.tests, self.model_only = s, runs, tests, model_only
-        # one chat, and its reply: a server at the seat's URL, unless given
-        self.ask = ask or (lambda text, run: post(s.url, s.model, text, run))
+        # the ladder: (its name, ask(text, run) -> reply, its runs), climbed
+        # in order when no run of a rung fixes a task; a server at the seat's
+        # URL, unless given
+        self.rungs = rungs or [
+            (s.model, lambda text, run: post(s.url, s.model, text, run), runs)
+        ]
         self.base: set[str] = set()
 
     def checks(self, rel: str) -> tuple[bool, str]:
@@ -422,7 +431,7 @@ class Fix:
                 )
         return n, "\n".join(said)
 
-    def tried(self, t: Target, run: int) -> tuple[str, bool, str, int]:
+    def tried(self, t: Target, run: int, ask) -> tuple[str, bool, str, int]:
         """(the code it gave, whether its tests pass, what they said, how
         many tests still fail)."""
         text = (f"{TASK}\n\nWhat fails:\n{self.s.shown(t.failure)}\n\n"
@@ -434,7 +443,7 @@ class Fix:
         if hint:
             text += hint + "\n\n"
         text += ASK
-        code = code_of(self.ask(text, run))
+        code = code_of(ask(text, run))
         if not re.search(rf"\bdef\s+{re.escape(t.name)}\s*\(", code):
             return code, False, f"it didn't answer with {t.name}", 0
         return (code, *self.tested(t, code))
@@ -498,17 +507,27 @@ class Fix:
                 booked = stage is kept
                 say(f"  no model was asked: {why}")
                 break
-        asked = 0 if got else self.runs
-        for run in range(asked):
-            try:
-                code, ok, words, left = self.tried(t, run)
-            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
-                say(f"  the model didn't answer: {self.s.url} ({e.__class__.__name__})")
-                return False
-            got.append((code, ok, left))
-            said = "passes" if ok and not left else f"passes, {left} other still failing" if ok else (
-                words.splitlines()[0][:120] if words else "fails")  # fmt: skip
-            say(f"  run {run + 1}  {said}")
+        asked = 0
+        for i, (name, ask, runs) in enumerate([] if got else self.rungs):
+            if i:
+                say(
+                    f"  climb  no run of {self.rungs[i - 1][0]} fixed {t.name}; {name} next"
+                )
+            for run in range(runs):
+                try:
+                    code, ok, words, left = self.tried(t, run, ask)
+                except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                    say(f"  the model didn't answer: {name} ({e.__class__.__name__})")
+                    if i == len(self.rungs) - 1 and not any(ok for _, ok, _ in got):
+                        return False
+                    break
+                asked += 1
+                got.append((code, ok, left))
+                said = "passes" if ok and not left else f"passes, {left} other still failing" if ok else (
+                    words.splitlines()[0][:120] if words else "fails")  # fmt: skip
+                say(f"  run {run + 1}  {said}")
+            if any(ok for _, ok, _ in got):
+                break
         before = t.p.read_text(encoding="utf-8")
         passing = [t.put(c) for c, ok, _ in got if ok]
         if not passing:
@@ -668,8 +687,8 @@ class Fix:
 def main(argv: list[str]) -> int:
     import runtime
 
-    usage = ("fix --box BOX (--url URL --model NAME | --layered MODEL --layers DIR "
-             "--layered-python PY) [--repo DIR] [--python PY] [--runs N] [--model-only] [TEST ...]")  # fmt: skip
+    usage = ("fix --box BOX [--url URL --model NAME] [--layered MODEL --layers DIR "
+             "--layered-python PY] [--repo DIR] [--python PY] [--runs N] [--model-only] [TEST ...]")  # fmt: skip
     opts, tests, model_only = [], [], False
     it = iter(argv)
     for a in it:
@@ -685,8 +704,9 @@ def main(argv: list[str]) -> int:
     layered = {"--layered", "--layers", "--layered-python"}
     if o is None or "--box" not in o or "" in o.values():
         return runtime.refuse(usage)
-    if not (served <= set(o) and not layered & set(o)) and not (
-        layered <= set(o) and not served & set(o)
+    # a server, a layered model, or both: a ladder, the server first
+    if any(0 < len(want & set(o)) < len(want) for want in (served, layered)) or not (
+        (served | layered) & set(o)
     ):
         return runtime.refuse(usage)
     if not o.get("--runs", "3").isdigit() or not 1 <= int(o.get("--runs", "3")) <= 9:
@@ -698,11 +718,10 @@ def main(argv: list[str]) -> int:
         )
     if not repo.is_dir():
         return runtime.refuse(f"{repo} is not a folder")
-    if "--layered" in o:
-        for k in ("--layered", "--layers"):
-            if not Path(o[k]).is_dir():
-                return runtime.refuse(f"{o[k]} is not a folder")
-    elif not runtime.on_this_machine(o["--url"]):
+    for k in ("--layered", "--layers"):
+        if k in o and not Path(o[k]).is_dir():
+            return runtime.refuse(f"{o[k]} is not a folder")
+    if "--url" in o and not runtime.on_this_machine(o["--url"]):
         return runtime.refuse(f"{o['--url']} is not on this machine; nothing was sent")
     for t in tests:
         p = tools.inside(repo, t)
@@ -720,16 +739,17 @@ def main(argv: list[str]) -> int:
         tests = [p.relative_to(repo).as_posix() for p in sorted(repo.rglob("*.py"))
                  if seat.is_test(p.relative_to(repo)) and p.name != "conftest.py"
                  and not seat.SKIP & set(p.relative_to(repo).parts)]  # fmt: skip
-    runs, ask = int(o.get("--runs", "3")), None
+    runs, rungs = int(o.get("--runs", "3")), []
+    if "--url" in o:
+        url, name = o["--url"], o["--model"]
+        rungs.append((name, lambda text, run: post(url, name, text, run), runs))
     if "--layered" in o:
         model, layers = Path(o["--layered"]).resolve(), Path(o["--layers"]).resolve()
         ask = Layered(o["--layered-python"], root, model, layers)
-        where, name = f"{layers.name}, a layer at a time", model.name
-        if runs > 1:  # greedy: every run would be the first
+        rungs.append((f"{model.name} (a layer at a time)", ask, 1))
+        if runs > 1 and len(rungs) == 1:  # greedy: every run would be the first
             print("  layered answers greedily, so one run, not "
                   f"{runs}: the rest would be the same")  # fmt: skip
-            runs = 1
-    else:
-        where, name = o["--url"], o["--model"]
-    s = seat.Seat(repo, box, root, where, name, python=o.get("--python", ""))
-    return Fix(s, runs, tests, model_only, ask).go()
+    where = o.get("--url") or f"{Path(o['--layers']).name}, a layer at a time"
+    s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""))
+    return Fix(s, rungs[0][2], tests, model_only, rungs).go()

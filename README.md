@@ -209,6 +209,11 @@ Qwen2.5-Coder 7B at full precision answered a one-function fix in at most
 2.7 GB of memory on 4 CPU threads, at about a token every ten seconds. It
 answers greedily, so it is asked once a task, not three times.
 
+**A ladder.** Give both `--url --model` and `--layered`, and a task goes to
+the server's small model first, three runs; only one that none of them
+fixes climbs to the layered model, asked once. The small fast model takes
+what it can, and the big slow one only the rest.
+
 On a bug spread over two files (a wrong unit in one, a wrong key in the file
 that uses it), a 7B coder fixed both, one task each, in about two minutes on
 four CPU cores, where the same model as an agent in `rat code` didn't. Until
