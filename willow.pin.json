@@ -1,7 +1,7 @@
 {
   "_what": "The Willow rat runs on: its commit, the add-ons it runs, and every file of them by SHA-256. willow_pin.py refuses a Willow whose files differ; repin is the one way to move it.",
   "willow": "https://github.com/willow-memory/Willow",
-  "commit": "0e02dbcaa3fb082538576a25803d957e92c53f3b",
+  "commit": "7ff624d7ba317c79bf5c32be760ad233bf7197bd",
   "add_ons": [
     "batch-ask",
     "index-cache",
@@ -32,7 +32,7 @@
     "adapters/stdlib/model-window/README.md": "678f187d51ab5efbbadcd7d55360a2a4043fe40a659a8b7720f0d650611959fb",
     "adapters/stdlib/model-window/model_window.py": "86160d228492555713a0716f0c3d1a32a65baf9a1806df56b600eb1a4976d035",
     "adapters/stdlib/openai-compatible/README.md": "82d7dda1f9b9b5d42593200797020ad3f28501239fadc0211d06d0d31cda306a",
-    "adapters/stdlib/openai-compatible/openai_compatible.py": "b2925deb81b7a1910263d5841a79f4c8fc06766cba4d4177cffded110479f8c5",
+    "adapters/stdlib/openai-compatible/openai_compatible.py": "ff1f22fbc118429264655031f650a95853eb93e091a81077fd870f47844b3d0d",
     "adapters/stdlib/starter-words/README.md": "b1faf5191a34a032e0f88ce436e59a39d12c409b47b4c746d9e0ee719bcb887a",
     "adapters/stdlib/starter-words/starter.py": "638bfe9004150cf95309f16d590e18c5a36c5cae665c695e8fb1f0612a7c81fb",
     "adapters/stdlib/starter-words/words.txt": "873a4423956048ecb6c58a0988d81b8827fd74f48eac90e2e8c17bbf7088bd93",
@@ -48,8 +48,8 @@
     "adapters/stdlib/weights-card/weights_card.py": "e1aace58d6f507f722816ab865be72f2c12e5a0700d230c0a333391cc00b5054",
     "adapters/stdlib/weights-pin/README.md": "8e77f457e6fd5b3788e2a154bb6c910ee5b744f60307ea9bbffe5501ed618a00",
     "adapters/stdlib/weights-pin/weights_pin.py": "c811a5f1140fd23069903f9ca9b52c52c05884f82d32a6681263ea83a7f0c56e",
-    "adapters/deps/in-process/README.md": "aa6ff340c91f56be882088ebbdd7418a879407c8bb16bd7bf4781230f27ddbac",
-    "adapters/deps/in-process/in_process.py": "d66894b80b31dc2b59a1c2cb4feadf711540c0c93d12963e30fd20ef8049f7b8",
+    "adapters/deps/in-process/README.md": "e440391d64feebde62ade0cfbf1f800ce234033d81a0518bcbf217c94719bab0",
+    "adapters/deps/in-process/in_process.py": "b2a4abacb54ecc207e96ac8449ff67d669116197de8842d37438e10f6fe8341f",
     "adapters/deps/in-process/requirements-floor.txt": "250e905d91f5c349f112fcdae79dc8ad2096abc3fa53e4de6e904592bf885d08",
     "adapters/deps/in-process/requirements.txt": "8cb04c31c192920d8018c570e474c48feadc4ffb1876c0a20f2cc66b893e870a",
     "adapters/stdlib/model-card/README.md": "82f4cb708eaff500399735579e9e38dcfc01698a5ea03558e797c7e5dad87639",

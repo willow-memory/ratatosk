@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 
 import pytest
-from conftest import NOW, gguf, rat, rows
+from conftest import NOW, claims, gguf, rat, rows
 
 
 @pytest.fixture
@@ -119,7 +119,9 @@ def test_a_model_that_wont_load_passes_to_the_server(made, server, llama):
 
 
 def test_real_weights_in_this_program(made, llama):
-    """RAT_WEIGHTS names a real GGUF; it answers, cited or not."""
+    """RAT_WEIGHTS names a real GGUF; it answers, checked: what it proposes
+    was held to the passages it cites, and what it doesn't is struck or
+    cites nothing."""
     box, _ = made
     real = os.environ.get("RAT_WEIGHTS")
     if not real:
@@ -132,3 +134,8 @@ def test_real_weights_in_this_program(made, llama):
     )
     assert got.stdout.startswith("## in this program\n"), got.stdout + got.stderr
     assert got.returncode in (0, 42)
+    mine = got.stdout.split("## a model server on this machine\n")[0]
+    if got.returncode == 0:
+        assert claims(box)[-1].endswith(", held to them by sentence-check")
+    else:
+        assert "struck: " in mine or "cited no passage" in mine, mine

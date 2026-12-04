@@ -48,7 +48,8 @@ suggest  a model on this machine suggests an answer from only the passages
          is there), and only after weights-pin finds the file is the one its
          card describes; then a model server on this machine, `--model` more
          than once a ladder (Willow's local-model), its answer asked for with
-         the passages it cites and held to them (`--checked`, always):
+         the passages it cites and held to them (`--checked`, always,
+         in both tiers):
          an answer that adds a word or cites the wrong passage is struck. A tier that has nothing
          to propose (42) passes to the next. What prints goes through
          privacy too.
@@ -578,11 +579,10 @@ def suggest(argv: list[str]) -> int:
         sys.stdout.write(held.stdout)
         return refuse(f"{weights.name} isn't the file its card describes, so it "
                       "wasn't loaded")  # fmt: skip
-    # in-process takes the box, the voice and the question; the ladder's
-    # own options are the server tier's
-    mine, server = [], []
-    it = iter(rest[1:-1])  # rest[0] is --checked, the server tier's alone
-    server.append(rest[0])
+    # in-process takes --checked, the box, the voice and the question; the
+    # ladder's own options are the server tier's
+    mine, server = [rest[0]], [rest[0]]
+    it = iter(rest[1:-1])  # rest[0] is --checked
     for a in it:
         v = next(it, "")
         server += [a, v]
