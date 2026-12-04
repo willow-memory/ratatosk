@@ -119,6 +119,9 @@ def edited(repo: Path, path: str, old: str, new: str) -> tuple[str | None, str]:
         return None, problem(f"{path} does not exist.", "Write makes a new file.")
     if not isinstance(old, str) or not old:
         return None, problem("old is empty.", "Copy the text to replace from Read.")
+    if old == new:
+        return None, problem("That edit changes nothing: old and new are the same.",
+                             "If the task is done, say Done.")  # fmt: skip
     text = p.read_text(encoding="utf-8")
     count = text.count(old)
     if count == 0:

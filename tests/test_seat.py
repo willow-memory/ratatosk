@@ -179,6 +179,14 @@ def test_the_same_action_three_times_ends_the_task(repo, server):
     assert len(server.sent) == 3
 
 
+def test_an_edit_that_changes_nothing_is_never_asked(repo, server):
+    same = act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 3")
+    server.replies = [READ, same, DONE]
+    got = code(repo, server, "raise the retry limit")
+    assert "allow?" not in got.stdout
+    assert told(server).startswith("Result:\nThat edit changes nothing")
+
+
 def test_a_file_read_again_unchanged_isnt_shown_again(repo, server):
     other = act("Read", path="README.md")
     server.replies = [READ, other, READ, DONE]
