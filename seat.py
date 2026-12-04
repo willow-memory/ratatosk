@@ -3,6 +3,7 @@ repository one action at a time, every change waiting on your yes.
 Python 3.9+.
 
     python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
+                           [--python PY]
 
 The box is one `start` made over the repository (`--pile REPO`); the
 repository is DIR, or the folder you are in. It reads tasks, one a line; an
@@ -21,7 +22,10 @@ What the pile does, so the model doesn't have to:
   hook-guard (never the key, never a write into the box), hook-leaks (no
   key or password written or run), hook-read-first (no edit to a file not
   read as it now is), hook-errors (the third same failure is named, not
-  retried), hook-impact (before an edit, every place that names the file).
+  retried), hook-impact (before an edit, every place that names the file);
+  and after each edit, hook-checks: the file compiled and the tests that
+  reach it run (under PY, rat's own Python by default), what failed handed
+  back.
   A hook that fails any other way blocks the call.
 - **What the model is shown** goes through Willow's privacy first: personal
   numbers and keys in a file or a command's output are withheld.
@@ -79,6 +83,8 @@ Bash {command}: run one program with its arguments, in the repository. No shell:
 Done {say}: the task is done, or can't be; say what you did in a sentence or two.
 
 Read a file before you Edit it, and again after an edit before the next one.
+After each edit the file is compiled and the tests that reach it are run for you;
+what failed comes back. Don't run them yourself. When they pass and the task is done, Done.
 Edit, Write and Bash wait for the person's yes; when they say no, don't ask again.
 "why" says in a few words why this is the next step. Paths are relative to the repository."""
 
@@ -151,13 +157,15 @@ class Seat:
     """One sitting: the repository, its box, the pinned Willow, the model,
     and where the person's answers come from (`answer`, input by default)."""
 
-    def __init__(self, repo, box, root, url, model, steps=25, answer=input, say=print):
+    def __init__(self, repo, box, root, url, model, steps=25, answer=input, say=print,
+                 python=""):  # fmt: skip
         import runtime
 
         self.rt, self.repo, self.box, self.root = runtime, Path(repo).resolve(), Path(box).resolve(), root  # fmt: skip
         self.url, self.model, self.steps = url, model, steps
         self.answer, self.say = answer, say
         self.session = uuid.uuid4().hex
+        self.python = python  # the Python the repository's tests run under
         self.privacy = runtime.load(root, runtime.PRIVACY, "willow_privacy")
         self.withheld: dict = {}
         self.fmt = 0  # which of formats() this server takes
@@ -186,8 +194,13 @@ class Seat:
     # ── the hooks ────────────────────────────────────────────────────────
 
     def hook(self, name: str, event: str, call: dict) -> tuple[int, str, str]:
+        checks = [
+            "--repo",
+            self.repo,
+            *(["--python", self.python] if self.python else []),
+        ]
         args = {"hook-guard": ["--box", self.box, "--also", self.rt.beside_path(self.box)],
-                "hook-leaks": []}.get(name, ["--box", self.box])  # fmt: skip
+                "hook-leaks": [], "hook-checks": checks}.get(name, ["--box", self.box])  # fmt: skip
         script = f"adapters/stdlib/{name}/{name.replace('-', '_')}.py"
         doc = {
             "session_id": self.session,
@@ -231,6 +244,24 @@ class Seat:
             if isinstance(o, dict) and isinstance(o.get("additionalContext"), str):
                 notes.append(o["additionalContext"])
         return None, notes
+
+    def checked(self, name: str, p: Path) -> str:
+        """hook-checks after an edit: the file compiled and the tests that
+        reach it run, what failed handed back; said to the person in a line."""
+        code, out, err = self.hook("hook-checks", "PostToolUse",
+                                   {"tool_name": name, "tool_input": {"file_path": str(p)}})  # fmt: skip
+        try:
+            doc = json.loads(out) if out.strip() else {}
+        except ValueError:
+            doc = {}
+        o = doc.get("hookSpecificOutput", {}) if isinstance(doc, dict) else {}
+        words = o.get("additionalContext", "") if isinstance(o, dict) else ""
+        if code != 0:
+            words = f"hook-checks couldn't check it: {err.strip()}"
+        if words:
+            first = words.splitlines()[0]
+            self.say(f"  checks {first}")
+        return words
 
     # ── the person's yes ─────────────────────────────────────────────────
 
@@ -294,9 +325,8 @@ class Seat:
             if not self.allowed(diff(a["path"], before, after)):
                 return "The person said no to this edit. Don't make it again; Done, or another way."
             p.write_text(after, encoding="utf-8")
-            return "\n".join(
-                [f"Edited {a['path']}. Read it again before another edit.", *notes]
-            )
+            done = f"Edited {a['path']}. Read it again before another edit."
+            return "\n".join([done, *notes, *filter(None, [self.checked("Edit", p)])])
         if t == "Write":
             blocked, notes = self.before(
                 "Write", {"file_path": str(p), "content": a["content"]}
@@ -308,7 +338,8 @@ class Seat:
                 return "The person said no to this file. Don't write it again; Done, or another way."
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(a["content"], encoding="utf-8")
-            return "\n".join([f"Wrote {a['path']}.", *notes])
+            done = f"Wrote {a['path']}."
+            return "\n".join([done, *notes, *filter(None, [self.checked("Write", p)])])
         if t == "Bash":
             argv, why = tools.argv_of(a["command"])
             if argv is None:
@@ -433,8 +464,12 @@ def diff(path: str, before: str, after: str) -> str:
 def main(argv: list[str]) -> int:
     import runtime
 
-    o = runtime.options(argv, {"--box", "--url", "--model", "--repo", "--steps"})
-    usage = "code --box BOX --url URL --model NAME [--repo DIR] [--steps N]"
+    o = runtime.options(
+        argv, {"--box", "--url", "--model", "--repo", "--steps", "--python"}
+    )
+    usage = (
+        "code --box BOX --url URL --model NAME [--repo DIR] [--steps N] [--python PY]"
+    )
     if o is None or not {"--box", "--url", "--model"} <= set(o):
         return runtime.refuse(usage)
     if not o.get("--steps", "25").isdigit() or int(o.get("--steps", "25")) < 1:
@@ -456,5 +491,6 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return runtime.PIN_FAILED
-    seat = Seat(repo, box, root, o["--url"], o["--model"], int(o.get("--steps", "25")))
+    seat = Seat(repo, box, root, o["--url"], o["--model"], int(o.get("--steps", "25")),
+                python=o.get("--python", ""))  # fmt: skip
     return seat.sit()

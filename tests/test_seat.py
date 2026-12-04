@@ -179,6 +179,52 @@ def test_the_same_action_three_times_ends_the_task(repo, server):
     assert len(server.sent) == 3
 
 
+def tested(repo):
+    """The repository with a test that holds the limit to 5."""
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_net.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+        "import net\n\n\ndef test_retry_limit():\n    assert net.RETRY_LIMIT == 5\n"
+    )
+
+
+def test_after_an_edit_the_tests_that_reach_it_are_run_for_the_model(repo, server):
+    tested(repo)
+    server.replies = [READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert (
+        "checks src/net.py compiles; 1 test file reaches it (tests/test_net.py): 1 passed."
+        in got.stdout
+    )
+    assert told(server).endswith("(tests/test_net.py): 1 passed.")
+
+
+def test_what_failed_is_handed_back_and_only_that(repo, server):
+    tested(repo)
+    wrong = act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 4")
+    server.replies = [READ, wrong, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert "and failed:" in got.stdout
+    words = told(server)
+    assert "E   assert 4 == 5" in words
+    assert words.endswith("FAILED tests/test_net.py::test_retry_limit - assert 4 == 5")
+    assert "test session starts" not in words
+
+
+def test_an_edit_that_doesnt_compile_is_said_and_no_test_runs(repo, server):
+    tested(repo)
+    broken = act(
+        "Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = = 5"
+    )
+    server.replies = [READ, broken, DONE]
+    code(repo, server, "raise the retry limit to 5", "y")
+    assert (
+        "src/net.py doesn't compile, so no test was run:\nsrc/net.py:1: invalid syntax"
+        in told(server)
+    )
+
+
 def test_an_edit_that_changes_nothing_is_never_asked(repo, server):
     same = act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 3")
     server.replies = [READ, same, DONE]

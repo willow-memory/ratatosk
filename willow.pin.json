@@ -1,10 +1,11 @@
 {
   "_what": "The Willow rat runs on: its commit, the add-ons it runs, and every file of them by SHA-256. willow_pin.py refuses a Willow whose files differ; repin is the one way to move it.",
   "willow": "https://github.com/willow-memory/Willow",
-  "commit": "7ff624d7ba317c79bf5c32be760ad233bf7197bd",
+  "commit": "fe0ca4bc9eb5efc0fa84b71b8d29e80c6e8d7712",
   "add_ons": [
     "batch-ask",
     "habits",
+    "hook-checks",
     "hook-errors",
     "hook-guard",
     "hook-impact",
@@ -80,6 +81,8 @@
     "adapters/stdlib/hook-leaks/README.md": "5c28aa0900a31682310068adfe709e4704cc0a106d5a719d2f9d911fbfab6223",
     "adapters/stdlib/hook-leaks/hook_leaks.py": "f76462427437bcfa3e3e7332f8a194cbee8dc73a683d1901d194f6e8e4eb471a",
     "adapters/stdlib/hook-read-first/README.md": "d3199728f3d54fa566b0b9ccdd4316e9dd4c9fc5b345091e5cd6e3864dc45fa2",
-    "adapters/stdlib/hook-read-first/hook_read_first.py": "5df129c28ecca8e1b946886d951e0183826cba5453ff1f26a02786f3515c5011"
+    "adapters/stdlib/hook-read-first/hook_read_first.py": "5df129c28ecca8e1b946886d951e0183826cba5453ff1f26a02786f3515c5011",
+    "adapters/stdlib/hook-checks/README.md": "9a81b5d395ad307669dcf53b38bf80f4e7c6d28951b464e22dd48beec00cfeac",
+    "adapters/stdlib/hook-checks/hook_checks.py": "6b76418b0d56fa65c78b52762e41602d22cfa98c6d60853ec8e6483703ce621a"
   }
 }

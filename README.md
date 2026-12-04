@@ -101,7 +101,7 @@ not shaped yet: Willow's in-process asks its own way.)
     python runtime.py start --box ~/proj-box --key ~/rat-key --pile ~/proj
     cd ~/proj
     python ~/rat/runtime.py code --box ~/proj-box \
-        --url http://127.0.0.1:11434/v1 --model qwen2.5-coder:7b
+        --url http://127.0.0.1:11434/v1 --model qwen2.5-coder:7b --python .venv/bin/python
 
 `code` is a seat in your repository: you type a task, and a model on this
 machine works it one action at a time, Search, Read, Glob, Edit, Write,
@@ -119,6 +119,7 @@ happens until you type `y`.
       -RETRY_LIMIT = 3
       +RETRY_LIMIT = 5
       allow? [y/N] y
+      checks src/net.py compiles; 1 test file reaches it (tests/test_net.py): 1 passed.
       done   Raised the retry limit to 5.
 
 The work that doesn't need a model is done without one, so a smaller model
@@ -135,6 +136,11 @@ can sit here:
   hasn't read as it now is), hook-errors (the third same failure is blocked
   and named), and hook-impact (before an edit, the places in your files that
   name it). A block is said to you and to the model.
+- **Code compiles and tests, not the model.** After each edit you allow,
+  Willow's hook-checks compiles the file and runs the tests that reach it
+  (`--python PY` names the Python your tests need; rat's own by default),
+  and hands the model only what failed. The model writes the small diff;
+  code says whether it worked.
 - **Privacy first**: what a file or a command shows the model goes through
   Willow's privacy, so personal numbers and keys are withheld.
 - **No shell, no way out**: a command is one program and its arguments, and

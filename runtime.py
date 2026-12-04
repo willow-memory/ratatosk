@@ -17,6 +17,7 @@
                                    [--weights FILE] [--reasoning EFFORT]
     python runtime.py drift again --box BOX --url URL --model NAME [--weights FILE]
     python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
+                           [--python PY]
 
 Every verb runs Willow's own command line, from a copy of the commit
 willow.pin.json pins (willow_pin.default_root), never a checkout as it
