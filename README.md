@@ -168,6 +168,9 @@ the function, fixed. The rest is code:
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,
   name or attribute that isn't there, a line says which ones near it are
   (`There is no key 'retry'. The keys near it in this code: 'retries'.`).
+- **Code fixes what it can by itself.** When the missing key, name or
+  attribute has exactly one near it, code puts that one in its place and runs
+  the tests. If they pass, that is the fix shown to you, and no model is asked.
 - **Three runs of the same task** (`--runs N`): the first at temperature 0,
   the rest at 0.7 with seeds of their own. Each answer is put in place,
   compiled and tested, and the file put back.
@@ -183,7 +186,10 @@ On a bug spread over two files (a wrong unit in one, a wrong key in the file
 that uses it), a 7B coder fixed both, one task each, in about two minutes on
 four CPU cores, where the same model as an agent in `rat code` didn't. Until
 the task carried the near-key line, every run hid the wrong key behind a
-default, and the tests passed it.
+default, and the tests passed it. With code making the near-key fix itself,
+a 3B coder fixes the whole bug in under twenty seconds: the wrong unit by the
+model (two runs of three), the wrong key by code. A 1.5B coder still can't
+fix the wrong unit in nine runs.
 
 ## Whether a model is still the one you trusted
 

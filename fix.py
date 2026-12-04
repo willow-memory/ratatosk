@@ -18,6 +18,9 @@ answers with that function, fixed. Everything else is code:
 - **What it reads.** The functions it calls from the repository and the
   module-level names those read; for a key, name or attribute the failure
   says isn't there, the ones near it, found by difflib.
+- **Code's own fix first.** A missing key, name or attribute with exactly
+  one near it is replaced by that one and tested; if that passes, no model
+  is asked.
 - **N runs of the same task** (3 by default), each a new chat with no
   history: the first at temperature 0, the rest at 0.7 with seeds of their
   own. Each answer is put in place of the function, compiled and tested by
@@ -270,18 +273,46 @@ def missing(failure: str) -> list[tuple[str, str]]:
     return list(dict.fromkeys((kinds[k], n) for k, n in MISSING.findall(failure)))
 
 
-def near(failure: str, code: str) -> str:
-    """For a key, name or attribute the failure says isn't there, the ones in
-    CODE closest to it: a line of fact, found by difflib, not a guess."""
-    said = []
+def closest(failure: str, code: str) -> list[tuple[str, str, list[str]]]:
+    """(kind, name, the ones near it in CODE) for each key, name or attribute
+    the failure says isn't there, found by difflib, not a guess."""
+    out = []
     for kind, name in missing(failure):
         pool = set(KEY.findall(code)) if kind == "key" else set(WORD.findall(code))
         pool -= {name, *keyword.kwlist}
         close = difflib.get_close_matches(name, pool, n=3, cutoff=0.6)
         if close:
-            said.append(f"There is no {kind} '{name}'. The {kind}s near it in this code: "
-                        + ", ".join(f"'{c}'" for c in close) + ".")  # fmt: skip
-    return "\n".join(said)
+            out.append((kind, name, close))
+    return out
+
+
+def near(failure: str, code: str) -> str:
+    """The line of fact closest() gives, for the model to read."""
+    return "\n".join(
+        f"There is no {kind} '{name}'. The {kind}s near it in this code: "
+        + ", ".join(f"'{c}'" for c in close) + "."
+        for kind, name, close in closest(failure, code)
+    )  # fmt: skip
+
+
+def renamed(failure: str, source: str, used: str) -> list[tuple[str, str, str]]:
+    """Code's own fix, no model: where a missing key, name or attribute has
+    exactly one near it, the function with that one put in its place.
+    (old, new, the function), one for each."""
+    out = []
+    for kind, name, close in closest(failure, source + "\n" + used):
+        if len(close) != 1:
+            continue
+        if kind == "key":
+            pattern = rf"""(['"]){re.escape(name)}\1"""
+            fixed = re.sub(
+                pattern, lambda m: m.group(1) + close[0] + m.group(1), source
+            )
+        else:
+            fixed = re.sub(rf"\b{re.escape(name)}\b", close[0], source)
+        if fixed != source:
+            out.append((name, close[0], fixed))
+    return out
 
 
 def masks(failure: str, code: str) -> list[str]:
@@ -333,19 +364,30 @@ class Fix:
         code = code_of(post(self.s.url, self.s.model, text, run))
         if not re.search(rf"\bdef\s+{re.escape(t.name)}\s*\(", code):
             return code, False, f"it didn't answer with {t.name}"
+        return (code, *self.tested(t, code))
+
+    def tested(self, t: Target, code: str) -> tuple[bool, str]:
+        """CODE in the function's place, compiled and tested; the file put back."""
         before = t.p.read_text(encoding="utf-8")
         try:
             t.p.write_text(t.put(code), encoding="utf-8")
-            ok, words = self.checks(t.rel)
+            return self.checks(t.rel)
         finally:
             t.p.write_text(before, encoding="utf-8")
-        return code, ok, words
 
     def one(self, t: Target) -> bool:
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
         got = []
-        for run in range(self.runs):
+        for old, new, code in renamed(t.failure, t.source(), uses(t)):
+            ok, words = self.tested(t, code)
+            say(f"  code   '{old}' to '{new}': {'passes' if ok else 'fails'}")
+            if ok:
+                got.append((code, ok))
+                say("  no model was asked: code's own fix passes")
+                break
+        asked = 0 if got else self.runs
+        for run in range(asked):
             try:
                 code, ok, words = self.tried(t, run)
             except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
@@ -372,7 +414,8 @@ class Fix:
             say(f"  blocked {blocked}")
             return False
         agree = passing.count(after)
-        say(f"  {len(passing)} of {self.runs} runs pass; {agree} gave this fix")
+        if asked:
+            say(f"  {len(passing)} of {asked} runs pass; {agree} gave this fix")
         for n in still[after]:
             say(
                 f"  note   it still reads '{n}', which isn't there: it passes by a default"

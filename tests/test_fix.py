@@ -23,6 +23,15 @@ CLIENT_FIXED = (
 )
 
 
+def two_near(repo):
+    """Units right, and two keys near 'retry': code leaves it to the model."""
+    (repo / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    conf = repo / "src" / "config.py"
+    conf.write_text(
+        conf.read_text().replace('"retries": 3}', '"retries": 3, "retried": 0}')
+    )
+
+
 @pytest.fixture
 def bug(tmp_path):
     """A KeyError in client.py and a wrong value from units.py below it."""
@@ -70,7 +79,9 @@ def test_two_files_fixed_leaf_first_one_small_task_each(bug, server):
     out = got.stdout
     assert out.index("task   seconds_to_ms in src/units.py:1") < out.index(
         "task   make_client in src/client.py:5"), "what client.py imports goes first"  # fmt: skip
-    assert out.count("3 of 3 runs pass; 3 gave this fix") == 2
+    assert out.count("3 of 3 runs pass; 3 gave this fix") == 1, "units.py, by the model"
+    assert "code   'retry' to 'retries': passes" in out, "client.py, by code"
+    assert len(server.sent) == 3, "the model asked for units.py only"
     assert "every test asked for passes" in out
     assert "return seconds * 1000" in (bug / "src" / "units.py").read_text()
     assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
@@ -102,7 +113,7 @@ def test_how_many_runs_pass_and_agree_is_shown(bug, server):
 def test_among_fixes_as_agreed_the_smallest_change_wins(bug, server):
     """Both pass; the one that hides the wrong key with a default changes more."""
     masked = CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
-    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    two_near(bug)
     server.replies = [masked, CLIENT_FIXED, "no"]
     got = fix(bug, server, "y", tests=["tests/test_client.py"])
     assert "2 of 3 runs pass; 1 gave this fix" in got.stdout, got.stdout
@@ -110,7 +121,6 @@ def test_among_fixes_as_agreed_the_smallest_change_wins(bug, server):
 
 
 def test_the_task_carries_what_the_function_uses_and_the_names_near(bug, server):
-    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
     server.replies = [CLIENT_FIXED] * 3
     fix(bug, server, "n", tests=["tests/test_client.py"])
     text = server.sent[0]["messages"][0]["content"]
@@ -122,7 +132,7 @@ def test_the_task_carries_what_the_function_uses_and_the_names_near(bug, server)
 
 
 def test_one_that_reads_what_is_there_beats_one_more_runs_agree_on(bug, server):
-    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    two_near(bug)
     masked = CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
     server.replies = [masked, masked, CLIENT_FIXED]
     got = fix(bug, server, "y", tests=["tests/test_client.py"])
@@ -132,7 +142,7 @@ def test_one_that_reads_what_is_there_beats_one_more_runs_agree_on(bug, server):
 
 
 def test_a_fix_that_passes_by_a_default_is_said(bug, server):
-    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    two_near(bug)
     server.replies = [
         CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
     ] * 3
@@ -141,6 +151,41 @@ def test_a_fix_that_passes_by_a_default_is_said(bug, server):
         "note   it still reads 'retry', which isn't there: it passes by a default"
         in got.stdout
     )
+
+
+def test_one_near_key_code_fixes_it_and_asks_no_model(bug, server):
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    got = fix(bug, server, "y", tests=["tests/test_client.py"])
+    assert got.returncode == 0, got.stdout
+    assert "code   'retry' to 'retries': passes" in got.stdout
+    assert "no model was asked: code's own fix passes" in got.stdout
+    assert "runs pass" not in got.stdout
+    assert server.sent == []
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_when_code_s_fix_fails_the_model_is_asked(bug, server):
+    """units.py still wrong: the rename alone can't pass."""
+    server.replies = [CLIENT_FIXED] * 3
+    got = fix(bug, server, "n", tests=["tests/test_client.py"])
+    assert "code   'retry' to 'retries': fails" in got.stdout, got.stdout
+    assert len(server.sent) == 3
+
+
+def test_more_than_one_near_name_is_left_to_the_model():
+    import fix as fx
+
+    failure = "E   KeyError: 'retry'"
+    src = 'def f(c):\n    return c["retry"]\n'
+    assert fx.renamed(failure, src, 'D = {"retries": 1, "retrys": 2}') == []
+    assert fx.renamed(failure, src, 'D = {"retries": 1}') == [
+        ("retry", "retries", 'def f(c):\n    return c["retries"]\n')
+    ]
+    assert fx.renamed(
+        "E   NameError: name 'lenght' is not defined",
+        "def f(x):\n    return lenght(x)\n",
+        "len",
+    ) == [("lenght", "len", "def f(x):\n    return len(x)\n")]
 
 
 def test_the_same_fix_spaced_otherwise_counts_as_one(bug, server):
