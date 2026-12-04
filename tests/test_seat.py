@@ -323,3 +323,74 @@ def test_what_is_refused_before_anything_is_sent(repo, argv, said):
     model = ["--model", "m"] if "--model" not in argv and box else []
     got = rat("code", *box, *model, *argv)
     assert got.returncode == 2 and said in got.stderr, got.stderr
+
+
+# ── a bug whose cause is in one file and its symptom in another ─────────────
+
+
+@pytest.fixture
+def two(tmp_path):
+    """config names the setting retries; client reads retry."""
+    r = tmp_path / "two"
+    (r / "src").mkdir(parents=True)
+    (r / "tests").mkdir()
+    (r / "src" / "config.py").write_text(
+        'DEFAULTS = {"retries": 3}\n\n\ndef load():\n    return dict(DEFAULTS)\n'
+    )
+    (r / "src" / "client.py").write_text(
+        'from config import load\n\n\ndef make_client():\n    return {"retries": load()["retry"]}\n'
+    )
+    (r / "tests" / "conftest.py").write_text(
+        "import sys\nfrom pathlib import Path\n\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+    )
+    (r / "tests" / "test_client.py").write_text(
+        "from client import make_client\n\n\ndef test_defaults():\n"
+        '    assert make_client() == {"retries": 3}\n'
+    )
+    got = rat(
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+    )
+    assert got.returncode == 0, got.stderr
+    return r
+
+
+TASK = "tests/test_client.py fails: KeyError: 'retry'. Fix it."
+FIX = act("Edit", path="src/client.py", old='load()["retry"]', new='load()["retries"]')
+
+
+def test_the_tests_a_task_names_are_run_first_and_the_trail_shown(two, server):
+    server.replies = [FIX, DONE]
+    got = code(two, server, TASK, "y")
+    assert "tests  tests/test_client.py compiles; 1 test file reaches it" in got.stdout
+    assert "shown  src/client.py, which the failure runs through" in got.stdout
+    opening = server.sent[0]["messages"][1]["content"]
+    assert "What the tests say of tests/test_client.py now:\n" in opening
+    assert "KeyError: 'retry'" in opening
+    assert (
+        "src/client.py, which the failure runs through, as it is now:\n1\tfrom config import load"
+        in opening
+    )
+    assert "src/config.py, which" not in opening, "only what the trail runs through"
+    assert (two / "src" / "client.py").read_text().count('load()["retries"]') == 1, (
+        "shown counts as read: no step lost to hook-read-first"
+    )
+    assert told(server).endswith(
+        "1 passed. Its checks pass: if that was the task, say Done."
+    )
+
+
+def test_an_edit_to_a_test_is_flagged_to_you(two, server):
+    cheat = act(
+        "Edit", path="tests/test_client.py", old='{"retries": 3}', new='{"retry": 3}'
+    )
+    server.replies = [act("Read", path="tests/test_client.py"), cheat, DONE]
+    got = code(two, server, TASK, "n")
+    assert "(this changes a test)\n  --- a/tests/test_client.py" in got.stdout
+    assert "never the test" in server.sent[0]["messages"][0]["content"]
+
+
+def test_a_task_that_names_no_file_runs_no_test(two, server):
+    server.replies = [DONE]
+    got = code(two, server, "make the client retry")
+    assert "tests  " not in got.stdout and "shown  " not in got.stdout

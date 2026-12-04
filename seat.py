@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -69,6 +70,13 @@ HOOKS = ("hook-guard", "hook-leaks", "hook-read-first", "hook-errors", "hook-imp
 KEPT = 6
 #: the most passages the first look hands the model
 FIRST = 8
+#: a file a failure's trail runs through, as pytest's short traceback names it
+TRAIL = re.compile(r"^([\w./-]+\.py):\d+: in ", re.M)
+#: a word of the task that may name a file
+NAMED = re.compile(r"[\w./-]+\.\w+")
+#: the most files the first look tests, and shows from a trail
+SHOWN = 3
+HOOK_CHECKS = "adapters/stdlib/hook-checks/hook_checks.py"
 #: the longest reply asked for
 MOST = 2048
 
@@ -85,6 +93,8 @@ Done {say}: the task is done, or can't be; say what you did in a sentence or two
 Read a file before you Edit it, and again after an edit before the next one.
 After each edit the file is compiled and the tests that reach it are run for you;
 what failed comes back. Don't run them yourself. When they pass and the task is done, Done.
+A failing test says what is right: change the code it tests, never the test,
+unless the task asks for that.
 Edit, Write and Bash wait for the person's yes; when they say no, don't ask again.
 "why" says in a few words why this is the next step. Paths are relative to the repository."""
 
@@ -190,6 +200,56 @@ class Seat:
         return "\n\n".join(
             f"{s['where']}\n{tools.clip(s['text'], 600)}" for s in served[:FIRST]
         )
+
+    def look(self, task: str) -> str:
+        """What the model reads before its first step, all found by code:
+        where the kernel finds the task's words; what the tests say now of
+        each file the task names; and each file of code their failure runs
+        through, as it is now, which counts as read."""
+        first = self.shown(self.places(task))
+        n = 0 if first.startswith("Nothing") else len(first.split("\n\n"))
+        self.say(
+            f"  {'look':<7}{n or 'no'} place{'' if n == 1 else 's'} hold its words"
+        )
+        parts = [f"Where the repository holds its words:\n\n{first}"]
+        named = []
+        for w in NAMED.findall(task):
+            p = tools.inside(self.repo, w.strip(".,:;'\""))
+            if p is not None and p.is_file() and p not in named:
+                named.append(p)
+        trail: list[str] = []
+        py = ["--python", self.python] if self.python else []
+        for p in named[:SHOWN]:
+            rel = p.relative_to(self.repo).as_posix()
+            got = self.rt.willow(
+                HOOK_CHECKS, "check", "--repo", self.repo, *py, rel, root=self.root
+            )
+            said = self.shown(got.stdout.strip())
+            if not said:
+                continue
+            self.say(f"  tests  {said.splitlines()[0][:140]}")
+            parts.append(f"What the tests say of {rel} now:\n{said}")
+            trail += TRAIL.findall(said)
+        shown = []
+        for rel in dict.fromkeys(trail):
+            p = tools.inside(self.repo, rel)
+            if (
+                p is None
+                or not p.is_file()
+                or is_test(p.relative_to(self.repo))
+                or p in named
+                or len(shown) == SHOWN
+            ):
+                continue
+            blocked, _ = self.before("Read", {"file_path": str(p)})
+            if blocked:
+                continue
+            self.seen_reads[(str(p), 1)] = (p.read_bytes(), 0)
+            shown.append(rel)
+            self.say(f"  {'shown':<7}{rel}, which the failure runs through")
+            parts.append(f"{rel}, which the failure runs through, as it is now:\n"
+                         + self.shown(tools.read(self.repo, rel)))  # fmt: skip
+        return "\n\n".join(parts)
 
     # ── the hooks ────────────────────────────────────────────────────────
 
@@ -324,7 +384,8 @@ class Seat:
             if blocked:
                 return blocked
             before = p.read_text(encoding="utf-8")
-            if not self.allowed(diff(a["path"], before, after)):
+            flag = "  (this changes a test)\n" if is_test(p.relative_to(repo)) else ""
+            if not self.allowed(flag + diff(a["path"], before, after)):
                 return "The person said no to this edit. Don't make it again; Done, or another way."
             p.write_text(after, encoding="utf-8")
             done = f"Edited {a['path']}. Read it again before another edit."
@@ -336,7 +397,8 @@ class Seat:
             if blocked:
                 return blocked
             before = p.read_text(encoding="utf-8") if p.is_file() else ""
-            if not self.allowed(diff(a["path"], before, a["content"])):
+            flag = "  (this changes a test)\n" if is_test(p.relative_to(repo)) else ""
+            if not self.allowed(flag + diff(a["path"], before, a["content"])):
                 return "The person said no to this file. Don't write it again; Done, or another way."
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(a["content"], encoding="utf-8")
@@ -377,7 +439,7 @@ class Seat:
         """What the model is sent: the rule, the task with where the kernel
         found its words (never as a step of the model's own, which a small
         model copies), then its steps, the older a line each."""
-        opening = f"{task}\n\nWhere the repository holds its words:\n\n{self.first}"
+        opening = f"{task}\n\n{self.first}"
         out = [
             {"role": "system", "content": RULE},
             {"role": "user", "content": opening},
@@ -393,13 +455,9 @@ class Seat:
         return out
 
     def task(self, task: str) -> int:
-        self.first = first = self.shown(self.places(task))
-        n = 0 if first.startswith("Nothing") else len(first.split("\n\n"))
-        self.say(
-            f"  {'look':<7}{n or 'no'} place{'' if n == 1 else 's'} hold its words"
-        )
-        steps: list[tuple[str, str, str]] = []
         self.seen_reads: dict = {}
+        self.first = self.look(task)
+        steps: list[tuple[str, str, str]] = []
         asked: dict = {}
         same = 0
         for self.step in range(self.steps):
@@ -453,6 +511,12 @@ class Seat:
             self.say("withheld from the model by privacy: "
                      + ", ".join(f"{n} {k}" for k, n in sorted(self.withheld.items())))  # fmt: skip
         return code
+
+
+def is_test(p: Path) -> bool:
+    """A test file, by its name or its folder: P is the repository's own path."""
+    return (p.name.startswith("test_") or p.stem.endswith("_test")
+            or "tests" in p.parts[:-1] or "test" in p.parts[:-1])  # fmt: skip
 
 
 def diff(path: str, before: str, after: str) -> str:
