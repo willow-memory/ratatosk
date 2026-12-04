@@ -86,10 +86,33 @@ Willow's in-process, in the Python `RAT_PYTHON` names, which needs
 llama-cpp-python. When it has nothing to propose, the server tier is asked.
 There is no cloud tier.
 
-Models this small answer, but rarely write the `[1]` that cites a passage,
-so their answers are printed and proposed to no one: Qwen2.5 0.5B and
-SmolLM2 135M, run here, never did. A larger model, or one tuned to cite,
-turns them into suggestions.
+Every answer from a server is asked for in a shape, an answer and the
+passages it cites, and held to them by Willow's sentence-check: an answer
+with a word or number no passage it cites holds, or one citing the wrong
+passage, is printed and struck, and proposed to no one. That is what makes
+a small model useful. Asked unshaped, Qwen2.5 0.5B never wrote the `[1]`
+that cites a passage, so nothing it said was proposed; shaped, six of seven
+answers were proposed, each citing the passage that held it, and the one
+that cited the wrong passage was struck. (The model loaded inside rat is
+not shaped yet: Willow's in-process asks its own way.)
+
+## Whether a model is still the one you trusted
+
+    python runtime.py model add --box ~/rat-box --weights ~/models/qwen.gguf \
+        --runs http://127.0.0.1:11434/v1
+    python runtime.py same-way --box ~/rat-box --url http://127.0.0.1:11434/v1 --model qwen
+    python runtime.py drift freeze --box ~/rat-box --url http://127.0.0.1:11434/v1 \
+        --model qwen --weights ~/models/qwen.gguf
+    python runtime.py drift again ...
+
+`model add` puts the hash of the model's card on your record (Willow's
+model-card), with the server that runs it, so the model can't change
+unseen. `same-way` asks your questions (`~/rat-box.rat/questions.txt`, one a
+line) several times and says how often an answer flips. `drift freeze`
+keeps a model's answers to them beside the box, and `drift again` asks
+again and flags an answer that changed while the model's name and card
+stayed the same: a model swapped or retuned behind the same name. Neither
+puts a question on your record.
 
 ## Check a change
 

@@ -118,7 +118,7 @@ def claims(box: Path) -> list[str]:
             for s in subjects]  # fmt: skip
 
 
-def gguf(at: Path, name: str = "tiny") -> Path:
+def gguf(at: Path, name: str | None = "tiny") -> Path:
     """A GGUF file's header and nothing more (version 3, no tensors, the
     architecture and name): what weights-card reads, never a model that
     loads."""
@@ -128,7 +128,9 @@ def gguf(at: Path, name: str = "tiny") -> Path:
         b = s.encode()
         return struct.pack("<Q", len(b)) + b
 
-    kv = [("general.architecture", "llama"), ("general.name", name)]
+    kv = [("general.architecture", "llama")] + (
+        [("general.name", name)] if name else []
+    )
     body = b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv))
     for k, v in kv:
         body += text(k) + struct.pack("<I", 8) + text(v)

@@ -9,8 +9,13 @@
     python runtime.py suggest --box BOX [--weights FILE] [--url URL ...] [--model NAME ...]
                               [--reasoning none|low|medium|high] [--system FILE]
                               QUESTION
-    python runtime.py model add --box BOX --weights FILE
+    python runtime.py model add --box BOX --weights FILE [--runs URL]
     python runtime.py models --box BOX
+    python runtime.py same-way --box BOX --url URL --model NAME [--questions FILE]
+                               [--times N] [--reasoning EFFORT]
+    python runtime.py drift freeze --box BOX --url URL --model NAME [--questions FILE]
+                                   [--weights FILE] [--reasoning EFFORT]
+    python runtime.py drift again --box BOX --url URL --model NAME [--weights FILE]
 
 Every verb runs Willow's own command line, from a copy of the commit
 willow.pin.json pins (willow_pin.default_root), never a checkout as it
@@ -42,12 +47,27 @@ suggest  a model on this machine suggests an answer from only the passages
          (Willow's in-process, in RAT_PYTHON's Python when llama-cpp-python
          is there), and only after weights-pin finds the file is the one its
          card describes; then a model server on this machine, `--model` more
-         than once a ladder (Willow's local-model). A tier that has nothing
+         than once a ladder (Willow's local-model), its answer asked for with
+         the passages it cites and held to them (`--checked`, always):
+         an answer that adds a word or cites the wrong passage is struck. A tier that has nothing
          to propose (42) passes to the next. What prints goes through
          privacy too.
 model    `add` keeps a weights file's card beside the box (Willow's
-         weights-card: its SHA-256, size, architecture, licence): the one
-         way a file comes to run in this program. `models` lists them.
+         weights-card: its SHA-256, size, architecture, licence) and puts
+         the card's hash on your record (model-card), so a model can't
+         change unseen: the one way a file comes to run in this program.
+         `--runs URL` says the server on this machine that serves that
+         file, for a model a server runs. `models` lists them.
+same-way your questions (BOX.rat/questions.txt, one a line, or
+         `--questions`) asked of a model on this machine N times, the same
+         way, and how often its answer flips (Willow's same-way). Nothing
+         goes on the record.
+drift    `freeze` asks your questions once and keeps the answers beside the
+         box (BOX.rat/drift/MODEL.json, never over one there); `again` asks
+         them again and flags an answer that changed while the model's
+         name and card stayed the same (Willow's model-drift). `--weights`
+         names the weights file whose card stands for the model, so a new
+         card reads as a new model, never as drift.
 
 Nothing is sent off this machine: every URL is refused unless it is this
 machine's, by the add-on that would send to it. Nothing here seals, and
@@ -63,6 +83,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -95,6 +116,9 @@ LOCAL_MODEL = "adapters/stdlib/local-model/local_model.py"
 WEIGHTS_CARD = "adapters/stdlib/weights-card/weights_card.py"
 WEIGHTS_PIN = "adapters/stdlib/weights-pin/weights_pin.py"
 IN_PROCESS = "adapters/deps/in-process/in_process.py"
+MODEL_CARD = "adapters/stdlib/model-card/model_card.py"
+SAME_WAY = "adapters/stdlib/same-way/same_way.py"
+MODEL_DRIFT = "adapters/stdlib/model-drift/model_drift.py"
 INDEX_CACHE = "adapters/stdlib/index-cache/index_cache.py"
 INDEXED_BITE = "adapters/stdlib/indexed-bite/indexed_bite.py"
 PRIVACY = "adapters/stdlib/privacy/privacy.py"
@@ -350,10 +374,31 @@ def card_of(box: Path, weights: Path) -> Path:
     return models_of(box) / f"{weights.name}.md"
 
 
+def on_this_machine(url: str) -> bool:
+    import ipaddress
+    import urllib.parse
+
+    host = urllib.parse.urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def model(argv: list[str]) -> int:
-    o = options(argv[1:], {"--box", "--weights"}) if argv[:1] == ["add"] else None
-    if o is None or set(o) != {"--box", "--weights"}:
-        return refuse("model add --box BOX --weights FILE")
+    o = (
+        options(argv[1:], {"--box", "--weights", "--runs"})
+        if argv[:1] == ["add"]
+        else None
+    )
+    if o is None or not {"--box", "--weights"} <= set(o):
+        return refuse("model add --box BOX --weights FILE [--runs URL]")
+    if "--runs" in o and not on_this_machine(o["--runs"]):
+        return refuse(
+            f"{o['--runs']} is not on this machine; rat runs no model elsewhere"
+        )
     box, weights = Path(o["--box"]).resolve(), Path(o["--weights"]).resolve()
     if not (box / "kernel.json").is_file():
         return refuse(f"{box} is not a box: start makes one")
@@ -371,6 +416,18 @@ def model(argv: list[str]) -> int:
     got = willow(WEIGHTS_CARD, "--from", weights, "--to", card, root=root)
     sys.stdout.write(got.stdout)
     sys.stderr.write(got.stderr)
+    if got.returncode != ALIVE:
+        return got.returncode
+    if "--runs" in o:
+        text = card.read_text(encoding="utf-8")
+        card.write_text(
+            text.replace("-->", f"runs: {o['--runs']}\n-->", 1), encoding="utf-8"
+        )
+    got = willow(MODEL_CARD, "add", "--box", box, "--from", card, root=root)
+    sys.stdout.write(got.stdout)
+    sys.stderr.write(got.stderr)
+    if got.returncode != ALIVE:  # a card not on the record is no card: none is kept
+        card.unlink()
     return got.returncode
 
 
@@ -392,6 +449,96 @@ def models(argv: list[str]) -> int:
     return ALIVE if cards else ESCALATE
 
 
+def questions_of(box: Path, o: dict) -> Path:
+    return (
+        Path(o["--questions"]).resolve()
+        if "--questions" in o
+        else beside(box) / "questions.txt"
+    )
+
+
+def same_way(argv: list[str]) -> int:
+    o = options(
+        argv, {"--box", "--url", "--model", "--questions", "--times", "--reasoning"}
+    )
+    if o is None or not {"--box", "--url", "--model"} <= set(o):
+        return refuse("same-way --box BOX --url URL --model NAME [--questions FILE] "
+                      "[--times N] [--reasoning EFFORT]")  # fmt: skip
+    box = Path(o["--box"]).resolve()
+    asked = questions_of(box, o)
+    if not asked.is_file():
+        return refuse(f"no questions at {asked}: write yours there, one a line")
+    more = [x for k in ("--times", "--reasoning") if k in o for x in (k, o[k])]
+    return passed("same-way", SAME_WAY, "--box", [str(box), "--url", o["--url"], "--model",
+                  o["--model"], "--questions", str(asked), *more])  # fmt: skip
+
+
+def drift(argv: list[str]) -> int:
+    verb = argv[0] if argv else ""
+    takes = {"--box", "--url", "--model", "--weights"}
+    o = options(
+        argv[1:],
+        takes | ({"--questions", "--reasoning"} if verb == "freeze" else set()),
+    )
+    if (
+        verb not in ("freeze", "again")
+        or o is None
+        or not {"--box", "--url", "--model"} <= set(o)
+    ):
+        return refuse("drift freeze|again --box BOX --url URL --model NAME [--weights FILE] "
+                      "[--questions FILE] [--reasoning EFFORT]")  # fmt: skip
+    box = Path(o["--box"]).resolve()
+    if not (box / "kernel.json").is_file():
+        return refuse(f"{box} is not a box: start makes one")
+    card = []
+    if "--weights" in o:
+        c = card_of(box, Path(o["--weights"]).resolve())
+        if not c.is_file():
+            return refuse(
+                f"{Path(o['--weights']).name} isn't a model added to this box"
+            )
+        card = ["--card", str(c)]
+    frozen = (
+        beside(box)
+        / "drift"
+        / (re.sub(r"[^A-Za-z0-9._-]", "_", o["--model"]) + ".json")
+    )
+    try:
+        root = pinned_root()
+    except ValueError as e:
+        return refuse(f"the Willow pin doesn't hold, so nothing was asked: {e}")
+    if verb == "again":
+        if not frozen.is_file():
+            return refuse(f"nothing frozen for {o['--model']}: drift freeze first")
+        got = willow(MODEL_DRIFT, "again", "--box", box, "--url", o["--url"], "--frozen",
+                     frozen, *card, root=root)  # fmt: skip
+        out, err = scrubbed(root, got.stdout, got.stderr)
+        sys.stdout.write(out)
+        sys.stderr.write(err)
+        return got.returncode
+    if frozen.exists():
+        return refuse(f"{frozen} is there already: answers are frozen once; move it aside "
+                      "to freeze anew")  # fmt: skip
+    asked = questions_of(box, o)
+    if not asked.is_file():
+        return refuse(f"no questions at {asked}: write yours there, one a line")
+    more = ["--reasoning", o["--reasoning"]] if "--reasoning" in o else []
+    got = willow(MODEL_DRIFT, "freeze", "--box", box, "--url", o["--url"], "--model",
+                 o["--model"], "--questions", asked, *card, *more, root=root)  # fmt: skip
+    if got.returncode != ALIVE:
+        out, err = scrubbed(root, got.stdout, got.stderr)
+        sys.stdout.write(out)
+        sys.stderr.write(err)
+        return got.returncode
+    frozen.parent.mkdir(exist_ok=True)
+    os.chmod(frozen.parent, 0o700)  # your questions' answers, kept for you alone
+    frozen.write_text(got.stdout, encoding="utf-8")
+    n = len(json.loads(got.stdout).get("asked", []))
+    print(f"froze {n} answer{'s' if n != 1 else ''} from {o['--model']} at {frozen}")
+    sys.stderr.write(got.stderr)
+    return ALIVE
+
+
 def tier(root: Path, name: str, got: subprocess.CompletedProcess) -> int:
     """Say what a tier said, through privacy; its exit code."""
     out, err = scrubbed(root, got.stdout, got.stderr)
@@ -403,6 +550,7 @@ def tier(root: Path, name: str, got: subprocess.CompletedProcess) -> int:
 
 def suggest(argv: list[str]) -> int:
     """The tiers, in turn: in this program on pinned weights, then a server."""
+    argv = ["--checked", *[a for a in argv if a != "--checked"]]
     if "--weights" not in argv:
         return passed("suggest", LOCAL_MODEL, "ask", argv)
     at = argv.index("--weights")
@@ -433,7 +581,8 @@ def suggest(argv: list[str]) -> int:
     # in-process takes the box, the voice and the question; the ladder's
     # own options are the server tier's
     mine, server = [], []
-    it = iter(rest[:-1])
+    it = iter(rest[1:-1])  # rest[0] is --checked, the server tier's alone
+    server.append(rest[0])
     for a in it:
         v = next(it, "")
         server += [a, v]
@@ -478,6 +627,10 @@ def main(argv: list[str]) -> int:
         return model(argv[1:])
     if argv[:1] == ["models"]:
         return models(argv[1:])
+    if argv[:1] == ["same-way"]:
+        return same_way(argv[1:])
+    if argv[:1] == ["drift"]:
+        return drift(argv[1:])
     if not argv or argv[0] not in VERBS:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return REFUSED

@@ -114,6 +114,19 @@ def test_suggest_on_a_real_model_when_one_runs(box):
 def test_what_suggest_prints_goes_through_privacy(box, server):
     server.reply = "Lard, not butter [1]; call 505-555-0142."
     got = suggest(box, "--url", server.url, "--model", "gemma3:4b")
-    assert got.returncode == 0, got.stdout + got.stderr
+    assert got.returncode == 42  # struck too: the number is no passage's
     assert "505-555-0142" not in got.stdout and "[withheld: phone]" in got.stdout
     assert "withheld by privacy: 1 phone" in got.stderr
+
+
+def test_suggest_always_holds_the_answer_to_its_passages(box, server):
+    import json as _json
+
+    server.reply = _json.dumps({"answer": "Butter and cinnamon.", "cites": [1]})
+    got = suggest(box, "--url", server.url, "--model", "gemma3:4b", "--checked")
+    assert got.returncode == 42
+    assert (
+        "struck: cinnamon is in no passage it cites; proposed to no one" in got.stdout
+    )
+    assert server.sent[0]["response_format"]["type"] == "json_schema"
+    assert "proposal" not in [r["kind"] for r in rows(box)]
