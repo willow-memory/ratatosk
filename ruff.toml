@@ -1,0 +1,5 @@
+target-version = "py39"
+line-length = 100
+
+[lint.isort]
+known-first-party = ["willow_pin", "runtime", "conftest"]
