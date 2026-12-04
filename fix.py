@@ -1,0 +1,467 @@
+"""fix.py: `rat fix`, failing tests made to pass one small task at a time.
+Python 3.9+.
+
+    python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--python PY]
+                          [--runs N] [TEST ...]
+
+A small model is given one task and nothing else to do: THIS IS YOUR TASK.
+FIX THE BUG IN THIS CODE, the failure and the one function it lands in. It
+answers with that function, fixed. Everything else is code:
+
+- **What fails, and where.** The tests (each TEST, else every test file in
+  the repository) are run by Willow's hook-checks. Each failure lands in a
+  function: the deepest frame of the repository's own code in its trail
+  (`src/client.py:8: in make_client`), or, when a value is wrong and the trail
+  stops in the test, a function the failing line calls (`seconds_to_ms(2)`).
+- **In what order.** A function in a file another target's file imports goes
+  first, so a wrong value from below is fixed before what uses it.
+- **What it reads.** The functions it calls from the repository and the
+  module-level names those read; for a key, name or attribute the failure
+  says isn't there, the ones near it, found by difflib.
+- **N runs of the same task** (3 by default), each a new chat with no
+  history: the first at temperature 0, the rest at 0.7 with seeds of their
+  own. Each answer is put in place of the function, compiled and tested by
+  hook-checks, and the file put back as it was.
+- **You decide.** An answer whose tests pass is shown to you as a diff, with
+  how many runs passed and how many gave that same fix: one that no longer
+  reads what is missing, then the fix most runs agree on, then the one that
+  changes least; one that passes only by a default is said to. Your `y`
+  writes it.
+  Then the tests run again, and what still fails is the next task. A target
+  no run fixed, or a no, ends it.
+
+Willow's hook-guard and hook-leaks hold each change before you see it.
+"""
+
+from __future__ import annotations
+
+import ast
+import difflib
+import keyword
+import re
+import sys
+import textwrap
+import urllib.request
+from pathlib import Path
+
+import seat
+import tools
+
+HOOK_CHECKS = seat.HOOK_CHECKS
+TASK = "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE."
+ASK = "Reply with the whole function, fixed, in one ```python block, and nothing else."
+#: the most tasks one fix runs
+TASKS = 10
+SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
+FRAME = re.compile(r"^([\w./-]+\.py):(\d+): in (\w+)$")
+CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
+
+
+def post(url: str, model: str, text: str, run: int) -> str:
+    """One new chat: TEXT, and the reply. Run 0 at temperature 0; the rest
+    at 0.7, each with its own seed."""
+    import json
+
+    body = {"model": model, "messages": [{"role": "user", "content": text}],
+            "temperature": 0 if run == 0 else 0.7, "seed": run, "max_tokens": 1024}  # fmt: skip
+    req = urllib.request.Request(url.rstrip("/") + "/chat/completions",
+                                 data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})  # fmt: skip
+    with urllib.request.urlopen(req, timeout=900) as r:
+        doc = json.loads(r.read().decode("utf-8"))
+    return doc["choices"][0]["message"]["content"] or ""
+
+
+def code_of(reply: str) -> str:
+    """The reply's first fenced block, else the reply."""
+    m = FENCE.search(reply)
+    return (m.group(1) if m else reply).strip("\n")
+
+
+def failures(said: str) -> list[tuple[str, list[str]]]:
+    """(test name, its lines) for each failure in hook-checks' words."""
+    out: list[tuple[str, list[str]]] = []
+    for line in said.splitlines():
+        m = SECTION.match(line)
+        if m:
+            out.append((m.group(1), []))
+        elif out and not line.startswith(("FAILED ", "ERROR ")):
+            out[-1][1].append(line)
+    return out
+
+
+def defs(p: Path) -> list[ast.FunctionDef]:
+    try:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+    except (SyntaxError, ValueError, OSError, UnicodeDecodeError):
+        return []
+    return [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+
+
+def span(fn) -> tuple[int, int]:
+    """The function's first and last line, its decorators included."""
+    first = min([fn.lineno, *(d.lineno for d in fn.decorator_list)])
+    return first, fn.end_lineno
+
+
+class Target:
+    """A function to fix: its file, its name, its lines, and the failure."""
+
+    def __init__(self, repo: Path, p: Path, fn, failure: str):
+        self.repo, self.p, self.name, self.failure = repo, p, fn.name, failure
+        self.first, self.last = span(fn)
+
+    @property
+    def rel(self) -> str:
+        return self.p.relative_to(self.repo).as_posix()
+
+    def source(self) -> str:
+        lines = self.p.read_text(encoding="utf-8").splitlines()
+        return "\n".join(lines[self.first - 1 : self.last])
+
+    def put(self, code: str) -> str:
+        """The file's text with CODE in the function's place, at its indent."""
+        text = self.p.read_text(encoding="utf-8")
+        lines = text.splitlines(keepends=True)
+        indent = re.match(r"\s*", lines[self.first - 1]).group(0)
+        body = textwrap.indent(textwrap.dedent(code), indent)
+        if not body.endswith("\n"):
+            body += "\n"
+        return "".join(lines[: self.first - 1]) + body + "".join(lines[self.last :])
+
+
+def targets(repo: Path, said: str) -> list[Target]:
+    """Where each failure lands, in the repository's own code."""
+    out: list[Target] = []
+    for name, lines in failures(said):
+        frames = [(m.group(1), int(m.group(2)), m.group(3), i)
+                  for i, s in enumerate(lines) if (m := FRAME.match(s))]  # fmt: skip
+        failure = "\n".join(lines).strip()
+        hit = None
+        for path, n, fname, _ in reversed(frames):
+            p = tools.inside(repo, path)
+            if p is None or not p.is_file() or seat.is_test(p.relative_to(repo)):
+                continue
+            hit = next(
+                (
+                    f
+                    for f in defs(p)
+                    if f.name == fname and f.lineno <= n <= f.end_lineno
+                ),
+                None,
+            )
+            if hit:
+                out.append(Target(repo, p, hit, failure))
+                break
+        if hit or not frames:
+            continue
+        # the trail stops in the test: a function its failing line calls
+        path, n, _, i = frames[-1]
+        line = lines[i + 1] if i + 1 < len(lines) else ""
+        for called in CALL.findall(line):
+            found = defined(repo, called)
+            if found:
+                out.append(Target(repo, found[0], found[1], failure))
+                break
+    seen, uniq = set(), []
+    for t in out:
+        if (t.p, t.name) not in seen:
+            seen.add((t.p, t.name))
+            uniq.append(t)
+    return leaf_first(repo, uniq)
+
+
+def defined(repo: Path, name: str):
+    """(file, def) of a top-level function, or a class's method, NAME in the repository's code."""
+    for p in sorted(repo.rglob("*.py")):
+        rel = p.relative_to(repo)
+        if seat.SKIP & set(rel.parts) or seat.is_test(rel):
+            continue
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except (SyntaxError, ValueError, UnicodeDecodeError):
+            continue
+        tops = [
+            *tree.body,
+            *(m for c in tree.body if isinstance(c, ast.ClassDef) for m in c.body),
+        ]
+        for n in tops:
+            if (
+                isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and n.name == name
+            ):
+                return p, n
+    return None
+
+
+def changed(before: str, after: str) -> int:
+    """How many characters the change takes out and puts in."""
+    ops = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+    return sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in ops if op != "equal")
+
+
+def names(node) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
+        n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)
+    }
+
+
+def uses(t: Target, most: int = 3000) -> str:
+    """What the function uses from the repository's own code, to read: each
+    function it calls that is defined elsewhere, and the module-level names
+    that function reads in its own file. Code finds them; the model only
+    reads them."""
+    fn = next(
+        (f for f in defs(t.p) if f.name == t.name and span(f)[0] == t.first), None
+    )
+    if fn is None:
+        return ""
+    out, seen = [], {(t.p, t.name)}
+    for name in sorted(names(fn)):
+        found = defined(t.repo, name)
+        if not found or (found[0], name) in seen:
+            continue
+        p, f = found
+        seen.add((p, name))
+        lines = p.read_text(encoding="utf-8").splitlines()
+        tree = ast.parse("\n".join(lines))
+        wanted = names(f)
+        for n in tree.body:
+            if isinstance(n, (ast.Assign, ast.AnnAssign)):
+                held = {
+                    x.id
+                    for x in ast.walk(n)
+                    if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)
+                }
+                if held & wanted and (p, tuple(held)) not in seen:
+                    seen.add((p, tuple(held)))
+                    out.append((p, n.lineno, n.end_lineno))
+        a, b = span(f)
+        out.append((p, a, b))
+    parts = []
+    for p, a, b in out:
+        lines = p.read_text(encoding="utf-8").splitlines()
+        parts.append(
+            f"{p.relative_to(t.repo).as_posix()}:{a}\n" + "\n".join(lines[a - 1 : b])
+        )
+    text = "\n\n".join(parts)
+    return text if len(text) <= most else text[:most] + "\n…"
+
+
+MISSING = re.compile(
+    r"(KeyError: |NameError: name |has no attribute )['\"]([A-Za-z_][\w.-]*)['\"]"
+)
+WORD = re.compile(r"\b[A-Za-z_]\w*\b")
+KEY = re.compile(r"""['"]([A-Za-z_][\w.-]*)['"]""")
+
+
+def missing(failure: str) -> list[tuple[str, str]]:
+    """(kind, name) of each key, name or attribute the failure says isn't there."""
+    kinds = {
+        "KeyError: ": "key",
+        "NameError: name ": "name",
+        "has no attribute ": "attribute",
+    }
+    return list(dict.fromkeys((kinds[k], n) for k, n in MISSING.findall(failure)))
+
+
+def near(failure: str, code: str) -> str:
+    """For a key, name or attribute the failure says isn't there, the ones in
+    CODE closest to it: a line of fact, found by difflib, not a guess."""
+    said = []
+    for kind, name in missing(failure):
+        pool = set(KEY.findall(code)) if kind == "key" else set(WORD.findall(code))
+        pool -= {name, *keyword.kwlist}
+        close = difflib.get_close_matches(name, pool, n=3, cutoff=0.6)
+        if close:
+            said.append(f"There is no {kind} '{name}'. The {kind}s near it in this code: "
+                        + ", ".join(f"'{c}'" for c in close) + ".")  # fmt: skip
+    return "\n".join(said)
+
+
+def masks(failure: str, code: str) -> list[str]:
+    """Each missing key, name or attribute the fixed function CODE still
+    reads: it passes by a default, not by reading what is there."""
+    return [n for _, n in missing(failure) if re.search(rf"\b{re.escape(n)}\b", code)]
+
+
+def leaf_first(repo: Path, ts: list[Target]) -> list[Target]:
+    """A target whose file another target's file imports goes before it."""
+    below = {t.p: set(seat.imported(repo, t.p)) for t in ts}
+    return sorted(ts, key=lambda t: -sum(t.p in below[u.p] for u in ts))
+
+
+class Fix:
+    def __init__(self, s: seat.Seat, runs: int, tests: list[str]):
+        self.s, self.runs, self.tests = s, runs, tests
+
+    def checks(self, rel: str) -> tuple[bool, str]:
+        py = ["--python", self.s.python] if self.s.python else []
+        got = self.s.rt.willow(
+            HOOK_CHECKS, "check", "--repo", self.s.repo, *py, rel, root=self.s.root
+        )
+        return got.returncode == 0, got.stdout.strip()
+
+    def failing(self) -> tuple[int, str]:
+        """(how many tests fail, what failed) over the tests asked for."""
+        said, n = [], 0
+        for rel in self.tests:
+            ok, words = self.checks(rel)
+            if not ok:
+                said.append(words)
+                n += sum(
+                    1 for s in words.splitlines() if s.startswith(("FAILED ", "ERROR "))
+                )
+        return n, "\n".join(said)
+
+    def tried(self, t: Target, run: int) -> tuple[str, bool, str]:
+        """(the code it gave, whether its tests pass, what they said)."""
+        text = (f"{TASK}\n\nWhat fails:\n{self.s.shown(t.failure)}\n\n"
+                f"The code, from {t.rel}:\n```python\n{self.s.shown(t.source())}\n```\n\n")  # fmt: skip
+        used = uses(t)
+        if used:
+            text += f"What it uses, for reading only:\n```python\n{self.s.shown(used)}\n```\n\n"
+        hint = near(t.failure, t.source() + "\n" + used)
+        if hint:
+            text += hint + "\n\n"
+        text += ASK
+        code = code_of(post(self.s.url, self.s.model, text, run))
+        if not re.search(rf"\bdef\s+{re.escape(t.name)}\s*\(", code):
+            return code, False, f"it didn't answer with {t.name}"
+        before = t.p.read_text(encoding="utf-8")
+        try:
+            t.p.write_text(t.put(code), encoding="utf-8")
+            ok, words = self.checks(t.rel)
+        finally:
+            t.p.write_text(before, encoding="utf-8")
+        return code, ok, words
+
+    def one(self, t: Target) -> bool:
+        say = self.s.say
+        say(f"  task   {t.name} in {t.rel}:{t.first}")
+        got = []
+        for run in range(self.runs):
+            try:
+                code, ok, words = self.tried(t, run)
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                say(f"  the model didn't answer: {self.s.url} ({e.__class__.__name__})")
+                return False
+            got.append((code, ok))
+            say(
+                f"  run {run + 1}  {'passes' if ok else words.splitlines()[0][:120] if words else 'fails'}"
+            )
+        before = t.p.read_text(encoding="utf-8")
+        passing = [t.put(c) for c, ok in got if ok]
+        if not passing:
+            say(f"  no run fixed {t.name}; nothing was changed")
+            return False
+        still = {t.put(c): masks(t.failure, c) for c, ok in got if ok}
+        # One that reads what is there, then the fix most runs agree on, then
+        # among equals the one that changes least.
+        after = max(
+            dict.fromkeys(passing),
+            key=lambda a: (not still[a], passing.count(a), -changed(before, a)),
+        )
+        blocked = self.held(t, before, after)
+        if blocked:
+            say(f"  blocked {blocked}")
+            return False
+        agree = passing.count(after)
+        say(f"  {len(passing)} of {self.runs} runs pass; {agree} gave this fix")
+        for n in still[after]:
+            say(
+                f"  note   it still reads '{n}', which isn't there: it passes by a default"
+            )
+        if not self.s.allowed(seat.diff(t.rel, before, after)):
+            say("  not changed")
+            return False
+        t.p.write_text(after, encoding="utf-8")
+        return True
+
+    def held(self, t: Target, before: str, after: str) -> str | None:
+        """hook-guard and hook-leaks on the change, as an Edit."""
+        call = {"tool_name": "Edit", "tool_input": {"file_path": str(t.p), "old_string": before,
+                                                    "new_string": after}}  # fmt: skip
+        for h in ("hook-guard", "hook-leaks"):
+            code, _, err = self.s.hook(h, "PreToolUse", call)
+            if code != 0:
+                return f"{h}: {err.strip() or f'exit {code}'}"
+        return None
+
+    def go(self) -> int:
+        say = self.s.say
+        n, said = self.failing()
+        say(
+            f"rat fix in {self.s.repo}, {self.s.model}: {n} test{'' if n == 1 else 's'} fail"
+        )
+        done: set = set()
+        for _ in range(TASKS):
+            if not n:
+                say("  every test asked for passes")
+                return 0
+            ts = [t for t in targets(self.s.repo, said) if (t.p, t.name) not in done]
+            if not ts:
+                say("  what fails lands in no function of the repository's own code")
+                return 42
+            t = ts[0]
+            done.add((t.p, t.name))
+            if not self.one(t):
+                return 42
+            n, said = self.failing()
+            say(f"  now    {n} test{'' if n == 1 else 's'} fail")
+        return 42 if n else 0
+
+
+def main(argv: list[str]) -> int:
+    import runtime
+
+    usage = ("fix --box BOX --url URL --model NAME [--repo DIR] [--python PY] [--runs N] "
+             "[TEST ...]")  # fmt: skip
+    opts, tests = [], []
+    it = iter(argv)
+    for a in it:
+        if a.startswith("--"):
+            opts += [a, next(it, "")]
+        else:
+            tests.append(a)
+    o = runtime.options(
+        opts, {"--box", "--url", "--model", "--repo", "--python", "--runs"}
+    )
+    if o is None or not {"--box", "--url", "--model"} <= set(o) or "" in o.values():
+        return runtime.refuse(usage)
+    if not o.get("--runs", "3").isdigit() or not 1 <= int(o.get("--runs", "3")) <= 9:
+        return runtime.refuse(usage)
+    box, repo = Path(o["--box"]).resolve(), Path(o.get("--repo", ".")).resolve()
+    if not (box / "kernel.json").is_file():
+        return runtime.refuse(
+            f"{box} is not a box: start --box BOX --pile REPO makes one"
+        )
+    if not repo.is_dir():
+        return runtime.refuse(f"{repo} is not a folder")
+    if not runtime.on_this_machine(o["--url"]):
+        return runtime.refuse(f"{o['--url']} is not on this machine; nothing was sent")
+    for t in tests:
+        p = tools.inside(repo, t)
+        if p is None or not p.is_file():
+            return runtime.refuse(f"{t} is not a file of {repo}")
+    try:
+        root = runtime.pinned_root()
+    except ValueError as e:
+        print(
+            f"refused: the Willow pin doesn't hold, so nothing ran: {e}",
+            file=sys.stderr,
+        )
+        return runtime.PIN_FAILED
+    if not tests:
+        tests = [p.relative_to(repo).as_posix() for p in sorted(repo.rglob("*.py"))
+                 if seat.is_test(p.relative_to(repo)) and p.name != "conftest.py"
+                 and not seat.SKIP & set(p.relative_to(repo).parts)]  # fmt: skip
+    s = seat.Seat(
+        repo, box, root, o["--url"], o["--model"], python=o.get("--python", "")
+    )
+    return Fix(s, int(o.get("--runs", "3")), tests).go()

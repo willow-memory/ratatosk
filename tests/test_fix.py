@@ -1,0 +1,236 @@
+"""fix.py, `rat fix`: each failure is one small task for a new chat, run N
+times; code compiles and tests each answer, and a passing one waits for
+your y. The model is the stand-in server."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+from conftest import ROOT, rat
+
+UNITS = 'def seconds_to_ms(seconds):\n    """Seconds as milliseconds."""\n    return seconds * 100\n'
+CLIENT = (
+    "from config import load\nfrom units import seconds_to_ms\n\n\n"
+    "def make_client(overrides=None):\n    conf = load(overrides)\n"
+    '    return {"timeout_ms": seconds_to_ms(conf["timeout"]), "retries": conf["retry"]}\n'
+)
+UNITS_FIXED = "```python\ndef seconds_to_ms(seconds):\n    return seconds * 1000\n```"
+CLIENT_FIXED = (
+    "```python\ndef make_client(overrides=None):\n    conf = load(overrides)\n"
+    '    return {"timeout_ms": seconds_to_ms(conf["timeout"]), "retries": conf["retries"]}\n```'
+)
+
+
+@pytest.fixture
+def bug(tmp_path):
+    """A KeyError in client.py and a wrong value from units.py below it."""
+    r = tmp_path / "repo"
+    (r / "src").mkdir(parents=True)
+    (r / "tests").mkdir()
+    (r / "src" / "config.py").write_text(
+        'DEFAULTS = {"timeout": 30, "retries": 3}\n\n\ndef load(overrides=None):\n'
+        "    conf = dict(DEFAULTS)\n    conf.update(overrides or {})\n    return conf\n"
+    )
+    (r / "src" / "units.py").write_text(UNITS)
+    (r / "src" / "client.py").write_text(CLIENT)
+    (r / "tests" / "conftest.py").write_text(
+        "import sys\nfrom pathlib import Path\n\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+    )
+    (r / "tests" / "test_client.py").write_text(
+        "from client import make_client\n\n\ndef test_defaults():\n"
+        '    assert make_client() == {"timeout_ms": 30000, "retries": 3}\n'
+    )
+    (r / "tests" / "test_units.py").write_text(
+        "from units import seconds_to_ms\n\n\ndef test_seconds_to_ms():\n"
+        "    assert seconds_to_ms(2) == 2000\n"
+    )
+    got = rat(
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+    )
+    assert got.returncode == 0, got.stderr
+    return r
+
+
+def fix(repo, server, *answers, runs=3, tests=()) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", repo.parent / "box",
+         "--url", server.url, "--model", "gemma3:4b", "--repo", repo, "--runs", str(runs), *tests],
+        input="".join(f"{a}\n" for a in answers), capture_output=True, text=True,
+        encoding="utf-8", cwd=ROOT, check=False,
+    )  # fmt: skip
+
+
+def test_two_files_fixed_leaf_first_one_small_task_each(bug, server):
+    server.replies = [UNITS_FIXED] * 3 + [CLIENT_FIXED] * 3
+    got = fix(bug, server, "y", "y")
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert out.index("task   seconds_to_ms in src/units.py:1") < out.index(
+        "task   make_client in src/client.py:5"), "what client.py imports goes first"  # fmt: skip
+    assert out.count("3 of 3 runs pass; 3 gave this fix") == 2
+    assert "every test asked for passes" in out
+    assert "return seconds * 1000" in (bug / "src" / "units.py").read_text()
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+    first = server.sent[0]
+    assert len(first["messages"]) == 1, "a new chat, one message, no history"
+    text = first["messages"][0]["content"]
+    assert text.startswith(
+        "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE.\n\nWhat fails:\n"
+    )
+    assert "assert 200 == 2000" in text
+    assert (
+        "The code, from src/units.py:\n```python\ndef seconds_to_ms(seconds):" in text
+    )
+    assert "make_client" not in text, "only the one function"
+    assert [m["temperature"] for m in server.sent[:3]] == [0, 0.7, 0.7]
+    assert [m["seed"] for m in server.sent[:3]] == [0, 1, 2]
+    assert "response_format" not in first
+
+
+def test_how_many_runs_pass_and_agree_is_shown(bug, server):
+    other = "```python\ndef seconds_to_ms(s):\n    return 1000 * s\n```"
+    server.replies = [UNITS_FIXED, "```python\ndef seconds_to_ms(seconds):\n    return seconds * 10\n```",
+                      UNITS_FIXED, CLIENT_FIXED, other, CLIENT_FIXED]  # fmt: skip
+    got = fix(bug, server, "y", "y", tests=["tests/test_units.py"])
+    assert "2 of 3 runs pass; 2 gave this fix" in got.stdout, got.stdout
+    assert got.returncode == 0
+
+
+def test_among_fixes_as_agreed_the_smallest_change_wins(bug, server):
+    """Both pass; the one that hides the wrong key with a default changes more."""
+    masked = CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    server.replies = [masked, CLIENT_FIXED, "no"]
+    got = fix(bug, server, "y", tests=["tests/test_client.py"])
+    assert "2 of 3 runs pass; 1 gave this fix" in got.stdout, got.stdout
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_the_task_carries_what_the_function_uses_and_the_names_near(bug, server):
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    server.replies = [CLIENT_FIXED] * 3
+    fix(bug, server, "n", tests=["tests/test_client.py"])
+    text = server.sent[0]["messages"][0]["content"]
+    assert "What it uses, for reading only:" in text
+    assert 'src/config.py:1\nDEFAULTS = {"timeout": 30, "retries": 3}' in text
+    assert "src/config.py:4\ndef load(overrides=None):" in text
+    assert "There is no key 'retry'. The keys near it in this code: 'retries'." in text
+    assert "'return'" not in text, "only string keys for a missing key"
+
+
+def test_one_that_reads_what_is_there_beats_one_more_runs_agree_on(bug, server):
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    masked = CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
+    server.replies = [masked, masked, CLIENT_FIXED]
+    got = fix(bug, server, "y", tests=["tests/test_client.py"])
+    assert "3 of 3 runs pass; 1 gave this fix" in got.stdout, got.stdout
+    assert "note" not in got.stdout
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_a_fix_that_passes_by_a_default_is_said(bug, server):
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    server.replies = [
+        CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
+    ] * 3
+    got = fix(bug, server, "n", tests=["tests/test_client.py"])
+    assert (
+        "note   it still reads 'retry', which isn't there: it passes by a default"
+        in got.stdout
+    )
+
+
+def test_the_same_fix_spaced_otherwise_counts_as_one(bug, server):
+    spaced = UNITS_FIXED.replace("seconds * 1000", "seconds*1000")
+    server.replies = [UNITS_FIXED, spaced, UNITS_FIXED]
+    got = fix(bug, server, "y", tests=["tests/test_units.py"])
+    assert "3 of 3 runs pass; 2 gave this fix" in got.stdout, got.stdout
+
+
+def test_no_run_that_passes_changes_nothing(bug, server):
+    wrong = "```python\ndef seconds_to_ms(seconds):\n    return seconds * 10\n```"
+    server.replies = [wrong] * 3
+    got = fix(bug, server, "y")
+    assert got.returncode == 42
+    assert "no run fixed seconds_to_ms; nothing was changed" in got.stdout
+    assert "allow?" not in got.stdout
+    assert (bug / "src" / "units.py").read_text() == UNITS, "each try put back"
+
+
+def test_an_answer_that_isnt_the_function(bug, server):
+    server.replies = ["return seconds * 1000", "sure!", "```python\nx = 1\n```"]
+    got = fix(bug, server)
+    assert got.stdout.count("it didn't answer with seconds_to_ms") == 3
+    assert (bug / "src" / "units.py").read_text() == UNITS
+
+
+def test_an_answer_that_doesnt_compile_is_said(bug, server):
+    server.replies = ["```python\ndef seconds_to_ms(seconds):\n    return = 1\n```"] * 3
+    got = fix(bug, server)
+    assert "run 1  src/units.py doesn't compile" in got.stdout
+    assert (bug / "src" / "units.py").read_text() == UNITS
+
+
+def test_your_no_changes_nothing(bug, server):
+    server.replies = [UNITS_FIXED] * 3
+    got = fix(bug, server, "n")
+    assert got.returncode == 42 and "not changed" in got.stdout
+    assert (bug / "src" / "units.py").read_text() == UNITS
+
+
+def test_a_method_keeps_its_indent(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "calc.py").write_text(
+        "class Calc:\n    def double(self, x):\n        return x * 3\n"
+    )
+    (r / "test_calc.py").write_text(
+        "from calc import Calc\n\n\ndef test_double():\n    assert Calc().double(2) == 4\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    server.replies = ["```python\ndef double(self, x):\n    return x * 2\n```"] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    assert (
+        r / "calc.py"
+    ).read_text() == "class Calc:\n    def double(self, x):\n        return x * 2\n"
+
+
+def test_nothing_failing_asks_no_model(bug, server):
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    got = fix(bug, server, tests=["tests/test_units.py"])
+    assert got.returncode == 0 and "every test asked for passes" in got.stdout
+    assert server.sent == []
+
+
+@pytest.mark.parametrize("argv,said", [
+    (["--url", "http://127.0.0.1:1/v1", "--model", "m"], "fix --box BOX"),
+    (["--url", "http://example.com/v1", "--model", "m"], "is not on this machine"),
+    (["--url", "http://127.0.0.1:1/v1", "--model", "m", "--runs", "0"], "fix --box BOX"),
+    (["--url", "http://127.0.0.1:1/v1", "--model", "m", "nowhere.py"], "is not a file of"),
+])  # fmt: skip
+def test_what_is_refused_before_anything_is_sent(bug, argv, said):
+    box = (
+        []
+        if argv[0] == "--url" and said == "fix --box BOX" and "--runs" not in argv
+        else []
+    )
+    box = (
+        ["--box", bug.parent / "box"]
+        if said != "fix --box BOX" or "--runs" in argv
+        else box
+    )
+    got = rat("fix", *box, "--repo", bug, *argv)
+    assert got.returncode == 2 and said in got.stderr, got.stderr

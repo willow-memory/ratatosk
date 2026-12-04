@@ -150,6 +150,41 @@ can sit here:
 - **The same reply three times running, or the same action a fourth time in
   a task** (the hooks have had their word on the third), ends the task, said.
 
+## Fix failing tests, one small task at a time
+
+    python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--runs N] [TEST ...]
+
+A small model isn't given a job and left to plan it. It is given one task:
+**THIS IS YOUR TASK. FIX THE BUG IN THIS CODE.**, the failure, and the one
+function the failure lands in, in a new chat with no history. It answers with
+the function, fixed. The rest is code:
+
+- **Code finds the task.** Willow's hook-checks runs the tests. Each failure
+  lands in the deepest function of the repository's own code in its trail,
+  or, when the trail stops in the test, a function the failing line calls.
+  What another target's file imports goes first.
+- **Code gives it what it needs to read.** With the function come the
+  functions it calls from the repository, and the module-level names those
+  read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,
+  name or attribute that isn't there, a line says which ones near it are
+  (`There is no key 'retry'. The keys near it in this code: 'retries'.`).
+- **Three runs of the same task** (`--runs N`): the first at temperature 0,
+  the rest at 0.7 with seeds of their own. Each answer is put in place,
+  compiled and tested, and the file put back.
+- **Code picks.** Of the answers whose tests pass: one that no longer reads
+  the missing key or name, then the one most runs agree on, then the one that
+  changes least. One that passes only by a default (`conf.get("retry", 3)`)
+  is said to be that. It is held by hook-guard
+  and hook-leaks, then shown to you as a diff with how many runs passed and
+  agreed. Your `y` writes it; the tests run again, and what still fails is
+  the next task.
+
+On a bug spread over two files (a wrong unit in one, a wrong key in the file
+that uses it), a 7B coder fixed both, one task each, in about two minutes on
+four CPU cores, where the same model as an agent in `rat code` didn't. Until
+the task carried the near-key line, every run hid the wrong key behind a
+default, and the tests passed it.
+
 ## Whether a model is still the one you trusted
 
     python runtime.py model add --box ~/rat-box --weights ~/models/qwen.gguf \

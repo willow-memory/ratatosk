@@ -18,6 +18,8 @@
     python runtime.py drift again --box BOX --url URL --model NAME [--weights FILE]
     python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
                            [--python PY]
+    python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--python PY]
+                          [--runs N] [TEST ...]
 
 Every verb runs Willow's own command line, from a copy of the commit
 willow.pin.json pins (willow_pin.default_root), never a checkout as it
@@ -74,6 +76,10 @@ drift    `freeze` asks your questions once and keeps the answers beside the
 code     a model on this machine changes code in your repository, one
          action at a time (seat.py): the kernel looks first, Willow's hooks
          hold every call, and each edit, file or command waits for your y.
+fix      failing tests made to pass one small task at a time (fix.py): code
+         finds the function each failure lands in; a model is asked only to
+         fix that function, N times afresh; code compiles and tests each
+         answer, and a passing one waits for your y.
 
 Nothing is sent off this machine: every URL is refused unless it is this
 machine's, by the add-on that would send to it. Nothing here seals, and
@@ -641,6 +647,10 @@ def main(argv: list[str]) -> int:
         import seat
 
         return seat.main(argv[1:])
+    if argv[:1] == ["fix"]:
+        import fix
+
+        return fix.main(argv[1:])
     if not argv or argv[0] not in VERBS:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return REFUSED
