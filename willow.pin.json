@@ -1,7 +1,7 @@
 {
   "_what": "The Willow rat runs on: its commit, the add-ons it runs, and every file of them by SHA-256. willow_pin.py refuses a Willow whose files differ; repin is the one way to move it.",
   "willow": "https://github.com/willow-memory/Willow",
-  "commit": "d3040695d3d0fabfb0ac347b8fd411515346b592",
+  "commit": "66ff4d098a5d97be312571df15178b2c482d6ec4",
   "add_ons": [
     "batch-ask",
     "fix-book",
