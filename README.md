@@ -87,6 +87,12 @@ turns them into suggestions.
 
     python check.py
 
+    python bench.py run --box BOX "question" --to before.json
+    python bench.py compare before.json after.json
+
+`bench.py` (osier's) times `ask` the way pyperformance does and says whether
+a change made it faster or slower past the noise.
+
 The pin, ruff, and the tests. A test that needs a real model runs when
 `RAT_MODEL_URL` and `RAT_MODEL` name a server's, or `RAT_PYTHON` (with
 llama-cpp-python) and `RAT_WEIGHTS` a GGUF file, and says it skipped when not.
