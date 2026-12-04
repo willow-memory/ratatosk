@@ -249,6 +249,24 @@ class Seat:
             self.say(f"  {'shown':<7}{rel}, which the failure runs through")
             parts.append(f"{rel}, which the failure runs through, as it is now:\n"
                          + self.shown(tools.read(self.repo, rel)))  # fmt: skip
+        # what the trail's files import: a wrong value from below leaves no
+        # trail, but its own tests may already say so
+        done = set(named) | {tools.inside(self.repo, r) for r in shown}
+        for rel in shown:
+            for m in imported(self.repo, self.repo / rel):
+                if m in done or len(done) > 3 * SHOWN:
+                    continue
+                done.add(m)
+                mrel = m.relative_to(self.repo).as_posix()
+                got = self.rt.willow(
+                    HOOK_CHECKS, "check", "--repo", self.repo, *py, mrel, root=self.root
+                )
+                said = self.shown(got.stdout.strip())
+                if got.returncode == 42 and said:
+                    self.say(f"  tests  {said.splitlines()[0][:140]}")
+                    parts.append(
+                        f"What the tests say of {mrel}, which {rel} imports:\n{said}"
+                    )
         return "\n\n".join(parts)
 
     # ── the hooks ────────────────────────────────────────────────────────
@@ -325,6 +343,15 @@ class Seat:
             words += " Its checks pass: if that was the task, say Done."
         return words
 
+    def now(self, p: Path, path: str) -> str:
+        """The file as an edit left it, which counts as read (the hooks see a
+        Read), so the next edit needs no step to read it again."""
+        blocked, _ = self.held("Read", {"file_path": str(p)})
+        if blocked:
+            return "Read it again before another edit."
+        self.seen_reads[(str(p), 1)] = (p.read_bytes(), self.step)
+        return "It is now:\n" + self.shown(tools.read(self.repo, path))
+
     # ── the person's yes ─────────────────────────────────────────────────
 
     def allowed(self, show: str) -> bool:
@@ -388,7 +415,7 @@ class Seat:
             if not self.allowed(flag + diff(a["path"], before, after)):
                 return "The person said no to this edit. Don't make it again; Done, or another way."
             p.write_text(after, encoding="utf-8")
-            done = f"Edited {a['path']}. Read it again before another edit."
+            done = f"Edited {a['path']}. " + self.now(p, a["path"])
             return "\n".join([done, *notes, *filter(None, [self.checked("Edit", p)])])
         if t == "Write":
             blocked, notes = self.before(
@@ -402,7 +429,7 @@ class Seat:
                 return "The person said no to this file. Don't write it again; Done, or another way."
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(a["content"], encoding="utf-8")
-            done = f"Wrote {a['path']}."
+            done = f"Wrote {a['path']}. " + self.now(p, a["path"])
             return "\n".join([done, *notes, *filter(None, [self.checked("Write", p)])])
         if t == "Bash":
             argv, why = tools.argv_of(a["command"])
@@ -511,6 +538,33 @@ class Seat:
             self.say("withheld from the model by privacy: "
                      + ", ".join(f"{n} {k}" for k, n in sorted(self.withheld.items())))  # fmt: skip
         return code
+
+
+IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\b|import\s+([\w.]+))", re.M)
+SKIP = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
+
+
+def imported(repo: Path, p: Path) -> list[Path]:
+    """The repository's own files that P's import lines name, by module name."""
+    try:
+        text = p.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    names = [
+        (a or b).split(".")[-1]
+        for a, b in IMPORT.findall(text)
+        if (a or b) and not (a or b).startswith(".")
+    ]
+    out = []
+    for name in dict.fromkeys(names):
+        for f in sorted(repo.rglob(f"{name}.py")) + sorted(
+            repo.rglob(f"{name}/__init__.py")
+        ):
+            rel = f.relative_to(repo)
+            if not SKIP & set(rel.parts) and not is_test(rel) and f != p:
+                out.append(f)
+                break
+    return out
 
 
 def is_test(p: Path) -> bool:

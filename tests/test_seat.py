@@ -356,7 +356,12 @@ def two(tmp_path):
 
 
 TASK = "tests/test_client.py fails: KeyError: 'retry'. Fix it."
-FIX = act("Edit", path="src/client.py", old='load()["retry"]', new='load()["retries"]')
+FIX = act(
+    "Edit",
+    path="src/client.py",
+    old='    return {"retries": load()["retry"]}',
+    new='    return {"retries": load()["retries"]}',
+)
 
 
 def test_the_tests_a_task_names_are_run_first_and_the_trail_shown(two, server):
@@ -382,7 +387,10 @@ def test_the_tests_a_task_names_are_run_first_and_the_trail_shown(two, server):
 
 def test_an_edit_to_a_test_is_flagged_to_you(two, server):
     cheat = act(
-        "Edit", path="tests/test_client.py", old='{"retries": 3}', new='{"retry": 3}'
+        "Edit",
+        path="tests/test_client.py",
+        old='    assert make_client() == {"retries": 3}',
+        new='    assert make_client() == {"retry": 3}',
     )
     server.replies = [act("Read", path="tests/test_client.py"), cheat, DONE]
     got = code(two, server, TASK, "n")
@@ -394,3 +402,46 @@ def test_a_task_that_names_no_file_runs_no_test(two, server):
     server.replies = [DONE]
     got = code(two, server, "make the client retry")
     assert "tests  " not in got.stdout and "shown  " not in got.stdout
+
+
+def test_old_must_be_whole_lines(two, server):
+    part = act(
+        "Edit", path="src/client.py", old="return {", new='return {"retries": 3}'
+    )
+    server.replies = [part, DONE]
+    got = code(two, server, TASK)
+    assert "allow?" not in got.stdout
+    assert "old must be whole lines" in told(server)
+
+
+def test_after_an_edit_the_file_as_it_is_now_counts_as_read(repo, server):
+    again = act("Edit", path="src/net.py", old="RETRY_LIMIT = 5", new="RETRY_LIMIT = 6")
+    server.replies = [READ, EDIT, again, DONE]
+    got = code(repo, server, "raise the retry limit", "y", "y")
+    assert (repo / "src" / "net.py").read_text().startswith("RETRY_LIMIT = 6\n"), (
+        got.stdout
+    )
+    assert "Edited src/net.py. It is now:\n1\tRETRY_LIMIT = 5" in told(server, 2)
+    assert "blocked" not in got.stdout
+
+
+def test_the_tests_of_what_the_trail_imports_are_run_too(two, server):
+    (two / "src" / "units.py").write_text("def to_ms(s):\n    return s * 100\n")
+    (two / "src" / "client.py").write_text(
+        "from config import load\nfrom units import to_ms\n\n\ndef make_client():\n"
+        '    return {"retries": load()["retry"], "ms": to_ms(1)}\n'
+    )
+    (two / "tests" / "test_units.py").write_text(
+        "from units import to_ms\n\n\ndef test_to_ms():\n    assert to_ms(2) == 2000\n"
+    )
+    server.replies = [DONE]
+    got = code(two, server, TASK)
+    opening = server.sent[0]["messages"][1]["content"]
+    assert (
+        "What the tests say of src/units.py, which src/client.py imports:\n" in opening
+    )
+    assert "assert 200 == 2000" in opening
+    assert "src/config.py, which src/client.py imports" not in opening, (
+        "only what fails"
+    )
+    assert "tests  src/units.py compiles" in got.stdout

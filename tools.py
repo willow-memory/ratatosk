@@ -130,6 +130,14 @@ def edited(repo: Path, path: str, old: str, new: str) -> tuple[str | None, str]:
     if count > 1:
         return None, problem(f"old occurs {count} times in {path}; it must be once.",
                              "Take in more of the lines around it.")  # fmt: skip
+    at = text.index(old)
+    end = at + len(old)
+    whole = (at == 0 or text[at - 1] == "\n") and (
+        end == len(text) or text[end] == "\n" or old.endswith("\n")
+    )
+    if not whole:
+        return None, problem("old must be whole lines: it starts or ends inside a line.",
+                             "Copy each line whole from Read, without its number.")  # fmt: skip
     return text.replace(old, new, 1), ""
 
 
