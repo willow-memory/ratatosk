@@ -67,6 +67,21 @@ jobs:
           ref: ${{ steps.bot_ref.outputs.ref }}
           path: willow-bot
 
+      # Willow's kernel, carried inside the package, is held to Willow's own
+      # bytes at the commit ratatosk/willow/pin.json names. Only kernel.py is
+      # checked out, at that commit; WILLOW names it for the test.
+      - name: Which Willow
+        id: willow_ref
+        shell: bash
+        run: python -c "import json; print('commit=' + json.load(open('ratatosk/willow/pin.json'))['commit'])" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: willow-memory/Willow
+          ref: ${{ steps.willow_ref.outputs.commit }}
+          path: willow
+          sparse-checkout: kernel.py
+          sparse-checkout-cone-mode: false
+
       - name: Install
         run: pip install -e ".[dev]"
 
@@ -74,6 +89,7 @@ jobs:
         run: python -m pytest tests/ -q
         env:
           ONESCRIPT_HOME: ${{ github.workspace }}/willow-bot/one-script
+          WILLOW: ${{ github.workspace }}/willow
 
   test-windows:
     runs-on: windows-latest
@@ -111,6 +127,21 @@ jobs:
           ref: ${{ steps.bot_ref.outputs.ref }}
           path: willow-bot
 
+      # Willow's kernel, carried inside the package, is held to Willow's own
+      # bytes at the commit ratatosk/willow/pin.json names. Only kernel.py is
+      # checked out, at that commit; WILLOW names it for the test.
+      - name: Which Willow
+        id: willow_ref
+        shell: bash
+        run: python -c "import json; print('commit=' + json.load(open('ratatosk/willow/pin.json'))['commit'])" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: willow-memory/Willow
+          ref: ${{ steps.willow_ref.outputs.commit }}
+          path: willow
+          sparse-checkout: kernel.py
+          sparse-checkout-cone-mode: false
+
       - name: Install
         run: pip install -e ".[dev]"
 
@@ -118,6 +149,7 @@ jobs:
         run: python -m pytest tests/ -q
         env:
           ONESCRIPT_HOME: ${{ github.workspace }}/willow-bot/one-script
+          WILLOW: ${{ github.workspace }}/willow
 
   lint:
     runs-on: ubuntu-latest

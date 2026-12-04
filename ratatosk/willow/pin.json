@@ -1,0 +1,8 @@
+{
+ "_what": "Where ratatosk's copy of Willow's kernel came from: Willow's commit, and the copy's SHA-256. tools/willow_pin.py repin is the one way to move it; tests/test_willow_kernel.py holds the copy to it.",
+ "willow": "https://github.com/willow-memory/Willow",
+ "commit": "066df72ec9239d0cef89d602275e92c21c7161ac",
+ "files": {
+  "kernel.py": "340bd0456ac2d9e76fec4f9a52d1968f0a2876a676b2f95cc4dea4a5344826db"
+ }
+}
