@@ -111,13 +111,32 @@ class Layered:
 
     def __init__(self, python: str, root: Path, model: Path, layers: Path):
         self.python, self.root, self.model, self.layers = python, root, model, layers
+        self.held = False  # the split held to its list once this run
+
+    def whole(self) -> str | None:
+        """Why the split isn't the one its list names, held once a run: it
+        reads every layer, gigabytes, and the split isn't written meanwhile."""
+        import runtime
+
+        if self.held:
+            return None
+        ly = runtime.load(
+            self.root, "adapters/deps/layered/layered.py", "willow_layered"
+        )
+        why = ly.whole(self.layers)
+        self.held = why is None
+        return why
 
     def __call__(self, text: str, run: int) -> str:
         import subprocess
 
+        why = self.whole()
+        if why:
+            raise OSError(why)
+
         got = subprocess.run(
             [self.python, str(Path(__file__).resolve().parent / "layered_chat.py"),
-             str(self.root), str(self.model), str(self.layers)],
+             str(self.root), str(self.model), str(self.layers), "--checked"],
             input=json.dumps([{"role": "user", "content": text}]),
             capture_output=True, text=True, encoding="utf-8", timeout=7200, check=False,
         )  # fmt: skip
@@ -568,7 +587,9 @@ class Fix:
             self.keep(t, was, textwrap.dedent(chosen))
         return True
 
-    def suspected(self, said: str, done: set) -> list[Target]:
+    def suspected(
+        self, said: str, done: set, why: str = "places no failure"
+    ) -> list[Target]:
         """When no trail places a failure: Willow's suspects, the functions
         the failing tests ran and the passing ones didn't, as one target and
         the next ones as its up, each given the first failure."""
@@ -596,9 +617,7 @@ class Fix:
             ranks.append(g)
         if not out:
             return []
-        self.s.say(
-            "  trail  places no failure; the suspects, by the tests that ran them:"
-        )
+        self.s.say(f"  trail  {why}; the suspects, by the tests that ran them:")
         for g in ranks[: UP + 1]:
             self.s.say(f"         {g['score']:.2f}  {g['at']}  ({g['failed']} failing "
                        f"ran it, {g['passed']} passing)")  # fmt: skip
@@ -647,6 +666,22 @@ class Fix:
                 return f"{h}: {err.strip() or f'exit {code}'}"
         return None
 
+    def walk(self, t: Target, done: set) -> bool:
+        """T, and when no try fixes it, the ones in its up, in turn."""
+        done.add((t.p, t.name))
+        fixed = self.one(t)
+        for above in t.up if not fixed and self.unfixed else []:
+            if (above.p, above.name) in done:
+                continue
+            self.s.say(
+                f"  up     no try fixed {t.name}; {above.why or above.name + ' calls it'}"
+            )
+            done.add((above.p, above.name))
+            fixed = self.one(above)
+            if fixed or not self.unfixed:
+                break
+        return fixed
+
     def go(self) -> int:
         say = self.s.say
         n, said = self.failing()
@@ -659,24 +694,19 @@ class Fix:
                 say("  every test asked for passes")
                 return 0
             ts = [t for t in targets(self.s.repo, said) if (t.p, t.name) not in done]
+            placed = bool(ts)
             if not ts:
                 ts = self.suspected(said, done)
             if not ts:
                 say("  what fails lands in no function of the repository's own code")
                 return 42
-            t = ts[0]
-            done.add((t.p, t.name))
-            fixed = self.one(t)
-            for above in t.up if not fixed and self.unfixed else []:
-                if (above.p, above.name) in done:
-                    continue
-                say(
-                    f"  up     no try fixed {t.name}; {above.why or above.name + ' calls it'}"
-                )
-                done.add((above.p, above.name))
-                fixed = self.one(above)
-                if fixed or not self.unfixed:
-                    break
+            fixed = self.walk(ts[0], done)
+            if not fixed and self.unfixed and placed:
+                # the trail pointed past the bug: the tests that ran each
+                # function say where else to look
+                more = self.suspected(said, done, "no try fixed what it points at")
+                if more:
+                    fixed = self.walk(more[0], done)
             if not fixed:
                 return 42
             n, said = self.failing()

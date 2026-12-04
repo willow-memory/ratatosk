@@ -54,6 +54,20 @@ FIXES = (
 STARTER_FLOOR = 15  # fix-book's starter shapes: fixes made 15 times or more
 SKIP = {tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT,
         tokenize.ENDMARKER, tokenize.ENCODING, tokenize.NEWLINE}  # fmt: skip
+#: the most memory a plant's tests, or the rat fix run on it, may take: a
+#: planted bug can make a test grow without end, and the machine is shared
+MEMORY = 3 * 1024**3
+
+
+def capped() -> None:
+    """In the child, before it runs: its memory held to MEMORY, so a test
+    that grows without end fails with MemoryError instead of the machine
+    killing whatever is biggest."""
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+
+
 CONFTEST = "import sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n"
 
 
@@ -124,7 +138,7 @@ def tests_pass(repo: Path, module: str, python: str) -> tuple[bool, str]:
         got = subprocess.run(
             [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"test/test_{module}.py"],
             cwd=repo, capture_output=True, text=True, timeout=120, check=False,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, preexec_fn=capped,
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return False, "timed out"
@@ -221,6 +235,7 @@ def run(o: dict) -> int:
                  "--repo", work / "repo", "--python", python, "--runs", o.get("--runs", "3"),
                  *(["--model-only"] if alone else []), f"test/test_{p['module']}.py"],
                 input="y\n" * 12, capture_output=True, text=True, timeout=1800, check=False,
+                preexec_fn=capped,
             )  # fmt: skip
             out = got.stdout
         except subprocess.TimeoutExpired:

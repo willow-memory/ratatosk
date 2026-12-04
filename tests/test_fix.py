@@ -400,7 +400,7 @@ def test_no_run_that_passes_changes_nothing(bug, server):
     got = fix(bug, server, "y")
     assert got.returncode == 42
     assert "no run fixed seconds_to_ms; nothing was changed" in got.stdout
-    assert "allow?" not in got.stdout
+    assert "+++ b/src/units.py" not in got.stdout, "no failed try is offered"
     assert (bug / "src" / "units.py").read_text() == UNITS, "each try put back"
 
 
@@ -501,7 +501,7 @@ def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
         tmp_path / "heard.json",
     )
     model.mkdir()
-    layers.mkdir()
+    split(layers)
     stub = tmp_path / "airllm-python"
     stub.write_text(
         f"#!{sys.executable}\nimport json, sys\n"
@@ -523,7 +523,11 @@ def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
     assert "run 1  passes" in out and "run 2" not in out
     assert "amount * 100" in (r / "money.py").read_text()
     argv, chat = json.loads(heard.read_text())
-    assert argv[0].endswith("layered_chat.py") and argv[2:] == [str(model), str(layers)]
+    assert argv[0].endswith("layered_chat.py") and argv[2:] == [
+        str(model),
+        str(layers),
+        "--checked",
+    ]
     assert (Path(argv[1]) / "adapters/deps/layered/layered.py").is_file(), (
         "the pinned Willow"
     )
@@ -537,6 +541,19 @@ def test_half_a_model_or_none_is_refused(tmp_path):
                  ["--url", "http://127.0.0.1:1/v1", "--model", "m", "--layered", tmp_path]):  # fmt: skip
         got = subprocess.run([*base, *more], capture_output=True, text=True, cwd=ROOT)
         assert got.returncode == 2 and "--layered MODEL" in got.stderr, more
+
+
+def split(layers: Path) -> Path:
+    """A split as layered's split leaves one: a layer file and the list of
+    every file with its SHA-256."""
+    import hashlib
+
+    (layers / "splitted_model").mkdir(parents=True)
+    (layers / "splitted_model" / "model.layers.0.safetensors").write_bytes(b"layer")
+    digest = hashlib.sha256(b"layer").hexdigest()
+    (layers / "layered.json").write_text(json.dumps(
+        {"model": "m", "files": {"splitted_model/model.layers.0.safetensors": digest}}))  # fmt: skip
+    return layers
 
 
 def stand_in_layered(tmp_path, reply: str) -> tuple[Path, Path]:
@@ -568,8 +585,9 @@ WRONG = "```python\ndef cents(amount):\n    return round(amount * 1)\n```"
 
 
 def ladder(tmp_path, server, stub) -> subprocess.CompletedProcess:
-    (tmp_path / "Coder-7B").mkdir()
-    (tmp_path / "layers").mkdir()
+    (tmp_path / "Coder-7B").mkdir(exist_ok=True)
+    if not (tmp_path / "layers").exists():
+        split(tmp_path / "layers")
     return subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
          "--url", server.url, "--model", "small", "--layered", tmp_path / "Coder-7B",
@@ -622,3 +640,65 @@ def test_layered_chat_refuses_a_split_that_isnt_whole(tmp_path):
     got = subprocess.run([sys.executable, str(ROOT / "layered_chat.py")], capture_output=True,
                          text=True)  # fmt: skip
     assert got.returncode == 2 and "layered_chat.py" in got.stderr
+
+
+def test_when_no_try_fixes_what_the_trail_points_at_the_suspects_are_next(
+    tmp_path, server
+):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text(
+        "def rate():\n    return 10\n\n\n"
+        "def cents(amount):\n    r = rate()\n    if r != 100:\n"
+        "        raise ValueError('bad rate')\n    return round(amount * r)\n\n\n"
+        "def label(amount):\n    return f'${amount:.2f}'\n"
+    )
+    (r / "test_money.py").write_text(
+        "from money import cents, label\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n\n\n"
+        "def test_label():\n    assert label(2.5) == '$2.50'\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    same = (
+        "```python\ndef cents(amount):\n    r = rate()\n    if r != 100:\n"
+        "        raise ValueError('bad rate')\n    return round(amount * r)\n```"
+    )
+    server.replies = [same] * 3 + ["```python\ndef rate():\n    return 100\n```"] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "task   cents in money.py:5" in out and "no run fixed cents" in out
+    assert (
+        "trail  no try fixed what it points at; the suspects, by the tests that ran them:"
+        in out
+    )
+    assert "1.00  rate in money.py:1" in out
+    assert "task   rate in money.py:1" in out
+    assert "return 100" in (r / "money.py").read_text()
+    assert len(server.sent) == 6
+
+
+def test_a_split_that_doesnt_hold_is_never_asked(tmp_path, server):
+    money(tmp_path)
+    stub, heard = stand_in_layered(tmp_path, RIGHT)
+    server.replies = [WRONG] * 3
+    (tmp_path / "Coder-7B").mkdir()
+    layers = split(tmp_path / "layers")
+    (layers / "splitted_model" / "model.layers.0.safetensors").write_bytes(b"changed")
+    got = ladder(tmp_path, server, stub)
+    assert got.returncode == 42
+    assert (
+        "the model didn't answer: Coder-7B (a layer at a time) (OSError)" in got.stdout
+    )
+    assert not heard.exists(), "held before it is asked"
+
+
+def test_layered_chat_stops_at_the_closing_fence():
+    import layered_chat
+
+    assert not layered_chat.closed("```python\ndef f():\n    return 1\n")
+    assert layered_chat.closed("```python\ndef f():\n    return 1\n```")

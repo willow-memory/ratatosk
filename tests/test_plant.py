@@ -3,6 +3,8 @@ and the bug put where the fix was."""
 
 from __future__ import annotations
 
+import sys
+
 import plant
 
 CODE = '''def ready(xs, n=1):
@@ -62,3 +64,13 @@ def test_the_command_line():
         got = subprocess.run([sys.executable, str(ROOT / "plant.py"), *argv],
                              capture_output=True, text=True, check=False)  # fmt: skip
         assert got.returncode == 2 and "plant.py make" in got.stderr
+
+
+def test_a_test_that_grows_without_end_fails_and_kills_nothing(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / "test").mkdir(parents=True)
+    (repo / "test" / "test_grow.py").write_text(
+        "def test_grow():\n    keep = []\n    while True:\n        keep.append(bytearray(10**8))\n"
+    )
+    ok, last = plant.tests_pass(repo, "grow", sys.executable)
+    assert not ok and "failed" in last
