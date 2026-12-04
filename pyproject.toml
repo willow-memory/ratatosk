@@ -58,11 +58,6 @@ pythonpath = ["."]
 
 [tool.ruff]
 target-version = "py310"
-# Willow's kernel, carried byte for byte (ratatosk/willow/). It is held to
-# its pin by SHA-256, so it can't be edited to suit ratatosk's rules; Willow
-# lints it under its own config with this same pinned ruff. Everything else
-# here is linted as before.
-extend-exclude = ["ratatosk/willow/kernel.py"]
 
 [tool.ruff.lint]
 # Ruff's defaults, minus one rule kept deliberately rather than suppressed

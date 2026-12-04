@@ -58,23 +58,6 @@ End reasons: `done`, `turn_cap`, `wall_clock`, `timeout`, `provider_error:<kind>
 Exit status: 0 the model finished, 1 the turn ended early, 2 refused before any request.
 `--out` is created empty when the run starts, so "ran, proposed nothing" differs from "never ran".
 
-## Willow's kernel, carried inside
-
-The package carries [Willow](https://github.com/willow-memory/Willow)'s
-kernel, so nobody needs a Willow checkout beside ratatosk.
-`ratatosk/willow/kernel.py` is Willow's own file, byte for byte, at the
-commit [`ratatosk/willow/pin.json`](ratatosk/willow/pin.json) names, with its
-SHA-256 pinned beside it. It is Willow's program, run by its command line and
-never imported or edited here; a change to it goes to Willow first.
-
-```bash
-python tools/willow_pin.py check [--willow DIR]     # the copy holds its pin (and is Willow's)
-python tools/willow_pin.py repin --willow DIR --at COMMIT   # the one way to move it
-```
-
-CI checks out Willow's `kernel.py` at the pinned commit and holds the copy to
-it (`tests/test_willow_kernel.py`).
-
 ## Environment
 
 | Var | Default | Purpose |
