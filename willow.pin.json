@@ -1,11 +1,24 @@
 {
- "_what": "The Willow rat runs on: its commit, and every file of it that runs, by SHA-256. willow_pin.py copies them out of Willow's git and refuses any that differ; repin is the one way to move it.",
- "willow": "https://github.com/willow-memory/Willow",
- "commit": "93b0ae4854f10f6cddc6da55286817a747057747",
- "files": {
-  "kernel.py": "340bd0456ac2d9e76fec4f9a52d1968f0a2876a676b2f95cc4dea4a5344826db",
-  "adapters/stdlib/openai-compatible/openai_compatible.py": "7399470289250b38cd8f9a2d41f20d6bc515b7ad5138f1062e0107a6eb085202",
-  "adapters/stdlib/local-model/local_model.py": "8febdba44e4b00a819bc52f953397c4cef76f9418ae5ebc412c4dda5497554be",
-  "adapters/stdlib/model-window/model_window.py": "86160d228492555713a0716f0c3d1a32a65baf9a1806df56b600eb1a4976d035"
- }
+  "_what": "The Willow rat runs on: its commit, the add-ons it runs, and every file of them by SHA-256. willow_pin.py refuses a Willow whose files differ; repin is the one way to move it.",
+  "willow": "https://github.com/willow-memory/Willow",
+  "commit": "93b0ae4854f10f6cddc6da55286817a747057747",
+  "add_ons": [
+    "local-model",
+    "model-window",
+    "openai-compatible"
+  ],
+  "deps": [],
+  "files": {
+    "kernel.py": "340bd0456ac2d9e76fec4f9a52d1968f0a2876a676b2f95cc4dea4a5344826db",
+    "adapters/stdlib/local-model/LICENSE-ratatosk": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "adapters/stdlib/local-model/NOTICE": "a41644446f05e54206caa79bd697949ac7f8f940b8e758185d22edfe950935ca",
+    "adapters/stdlib/local-model/README.md": "62d8864188c55c61817f8353a2734bbb7957defb4d9f7840e449e8e7efd4f99f",
+    "adapters/stdlib/local-model/local_model.py": "8febdba44e4b00a819bc52f953397c4cef76f9418ae5ebc412c4dda5497554be",
+    "adapters/stdlib/model-window/LICENSE-ratatosk": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "adapters/stdlib/model-window/NOTICE": "30f6ac6af2cb65ac5cacac70284c6159cfbb41c84f432f229a7644256f5be35a",
+    "adapters/stdlib/model-window/README.md": "678f187d51ab5efbbadcd7d55360a2a4043fe40a659a8b7720f0d650611959fb",
+    "adapters/stdlib/model-window/model_window.py": "86160d228492555713a0716f0c3d1a32a65baf9a1806df56b600eb1a4976d035",
+    "adapters/stdlib/openai-compatible/README.md": "2df9f2ebdeba8bb83f94f528b7a263bfb87ba5c75ef16a58fc250f1b3aee1038",
+    "adapters/stdlib/openai-compatible/openai_compatible.py": "7399470289250b38cd8f9a2d41f20d6bc515b7ad5138f1062e0107a6eb085202"
+  }
 }

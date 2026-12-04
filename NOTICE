@@ -1,0 +1,8 @@
+rat
+Copyright 2026 Sean Campbell
+
+willow_pin.py is Osier's (https://github.com/rudi193-cmd/osier, Apache-2.0,
+Copyright 2026 Sean Campbell), taken whole at commit 1fc73af.
+
+rat runs files of Willow (https://github.com/willow-memory/Willow,
+Apache-2.0), copied out of Willow's git at the commit willow.pin.json names.

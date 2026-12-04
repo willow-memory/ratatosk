@@ -18,14 +18,19 @@ STEPS = [
     ("pin", [sys.executable, "willow_pin.py", "check"]),
     ("lint", [sys.executable, "-m", "ruff", "check", "."]),
     ("format", [sys.executable, "-m", "ruff", "format", "--check", "."]),
-    ("tests", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"]),
+    (
+        "tests",
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
+    ),
 ]
 
 
 def main() -> int:
     failed = 0
     for name, argv in STEPS:
-        got = subprocess.run(argv, cwd=HERE, capture_output=True, text=True, check=False)
+        got = subprocess.run(
+            argv, cwd=HERE, capture_output=True, text=True, check=False
+        )
         ok = got.returncode == 0
         failed += not ok
         print(f"{name:8} {'pass' if ok else 'FAIL'}")

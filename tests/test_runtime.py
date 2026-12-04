@@ -81,11 +81,13 @@ def test_nothing_runs_on_a_willow_that_differs(tmp_path, monkeypatch, server):
     import runtime
     import willow_pin
 
+    real = willow_pin.problems
+
     pin = json.loads(willow_pin.PIN.read_text())
     pin["files"]["kernel.py"] = "0" * 64
     bad = tmp_path / "pin.json"
     bad.write_text(json.dumps(pin))
-    monkeypatch.setattr(willow_pin, "PIN", bad)
+    monkeypatch.setattr(willow_pin, "problems", lambda root, pin=bad: real(root, pin))
     assert runtime.main(["servers", "--url", server.url]) == runtime.PIN_FAILED
     assert server.sent == []
 

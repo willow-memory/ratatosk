@@ -6,8 +6,9 @@
     python runtime.py ask --box DIR [--url URL ...] [--model NAME ...]
                           [--reasoning none|low|medium|high] QUESTION
 
-Every verb runs Willow's own command line, from the files willow.pin.json
-pins (willow_pin.copy), never a checkout as it happens to be:
+Every verb runs Willow's own command line, from a copy of the commit
+willow.pin.json pins (willow_pin.default_root), never a checkout as it
+happens to be, and nothing runs when a pinned file differs:
 
 check    the pin holds: Willow's git has the commit, and its files hash to it.
 servers  the model servers running on this machine, and what each offers
@@ -47,8 +48,11 @@ PIN_FAILED = 1
 
 def willow(script: str, *args: str, **run) -> subprocess.CompletedProcess:
     """SCRIPT of the pinned Willow, run with ARGS by this Python. Raises
-    ValueError when the pin doesn't hold."""
-    root = willow_pin.copy()
+    ValueError, naming each file, when the pin doesn't hold."""
+    root = willow_pin.default_root()
+    off = willow_pin.problems(root)
+    if off:
+        raise ValueError(f"{root}: " + "; ".join(off))
     return subprocess.run(
         [sys.executable, str(root / script), *args],
         capture_output=True, text=True, encoding="utf-8", check=False, **run,
@@ -65,7 +69,10 @@ def main(argv: list[str]) -> int:
     try:
         got = willow(script, verb, *argv[1:])
     except ValueError as e:
-        print(f"refused: the Willow pin doesn't hold, so nothing ran: {e}", file=sys.stderr)
+        print(
+            f"refused: the Willow pin doesn't hold, so nothing ran: {e}",
+            file=sys.stderr,
+        )
         return PIN_FAILED
     sys.stdout.write(got.stdout)
     sys.stderr.write(got.stderr.replace(Path(script).name, f"runtime.py {verb}"))

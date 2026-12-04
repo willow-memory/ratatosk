@@ -16,15 +16,13 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import willow_pin
+import willow_pin  # noqa: E402
 
 NOW = ["--now", "2026-12-04T00:00:00Z"]
 
 
 @pytest.fixture(autouse=True)
-def own_cache(tmp_path_factory, monkeypatch):
-    """Each test's copies of Willow in a folder of its own, never ~/.cache."""
-    monkeypatch.setenv("RAT_CACHE", str(tmp_path_factory.mktemp("cache")))
+def has_willow():
     if not (willow_pin.source() / ".git").exists():
         pytest.skip(f"no Willow git at {willow_pin.source()} (set WILLOW)")
 
@@ -91,9 +89,11 @@ def box(tmp_path):
     the test's own, never the person's."""
     pile = tmp_path / "pile"
     pile.mkdir()
-    (pile / "recipes.txt").write_text("Biscochitos: lard, not butter, and anise seed.\n")
+    (pile / "recipes.txt").write_text(
+        "Biscochitos: lard, not butter, and anise seed.\n"
+    )
     b = tmp_path / "box"
-    kernel = willow_pin.copy() / "kernel.py"
+    kernel = willow_pin.default_root() / "kernel.py"
     subprocess.run([sys.executable, str(kernel), "init", "--box", str(b), "--pile", str(pile),
                     "--key", str(tmp_path / "key"), *NOW],
                    check=True, capture_output=True)  # fmt: skip
@@ -110,6 +110,8 @@ def rows(box: Path) -> list[dict]:
 
 
 def claims(box: Path) -> list[str]:
-    subjects = [r["subject"] for r in rows(box) if r["kind"] == "proposal" and "subject" in r]
+    subjects = [
+        r["subject"] for r in rows(box) if r["kind"] == "proposal" and "subject" in r
+    ]
     return [json.loads((box / "proposals" / f"{s[9:]}.json").read_text())["claim"]
             for s in subjects]  # fmt: skip
