@@ -5,8 +5,9 @@
                             [--words FILE]
     python runtime.py servers [--url URL ...]
     python runtime.py window --url URL --model NAME [--ctx N]
-    python runtime.py ask --box DIR [--url URL ...] [--model NAME ...]
-                          [--reasoning none|low|medium|high] QUESTION
+    python runtime.py ask --box BOX QUESTION
+    python runtime.py suggest --box BOX [--url URL ...] [--model NAME ...]
+                              [--reasoning none|low|medium|high] QUESTION
 
 Every verb runs Willow's own command line, from a copy of the commit
 willow.pin.json pins (willow_pin.default_root), never a checkout as it
@@ -25,10 +26,17 @@ servers  the model servers running on this machine, and what each offers
          (Willow's local-model).
 window   the window a model runs with, as its own server says it (Willow's
          model-window).
-ask      Willow's kernel bites the question in your box; a model on this
-         machine suggests an answer from only the passages served; the
-         suggestion waits on your seal. `--model` more than once is a ladder
-         (Willow's local-model).
+ask      the passages your box holds for the question, with no model: the
+         kernel's own bite, answered from the index kept beside the box and
+         brought current first (Willow's indexed-bite), with the same
+         passages, exit code and row on your record. Beside each passage,
+         what it `lacks`: the question's words it doesn't hold. What prints
+         goes through Willow's privacy: personal numbers and keys withheld,
+         and counted.
+suggest  a model on this machine suggests an answer from only the passages
+         the kernel served; the suggestion waits on your seal. `--model`
+         more than once is a ladder (Willow's local-model). What prints goes
+         through privacy too.
 
 Nothing is sent off this machine: every URL is refused unless it is this
 machine's, by the add-on that would send to it. Nothing here seals, and
@@ -41,7 +49,9 @@ doesn't hold, as do the others, since nothing runs on a Willow that differs.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -65,12 +75,15 @@ LAUNCH = (
     "sys.modules['__main__']=m;s.loader.exec_module(m)"
 )
 
-#: each verb, and the pinned Willow script that answers it
+#: each verb passed to a pinned Willow script whole, and that script
 VERBS = {
     "servers": ("adapters/stdlib/local-model/local_model.py", "servers"),
     "window": ("adapters/stdlib/model-window/model_window.py", "window"),
-    "ask": ("adapters/stdlib/local-model/local_model.py", "ask"),
+    "suggest": ("adapters/stdlib/local-model/local_model.py", "ask"),
 }
+INDEX_CACHE = "adapters/stdlib/index-cache/index_cache.py"
+INDEXED_BITE = "adapters/stdlib/indexed-bite/indexed_bite.py"
+PRIVACY = "adapters/stdlib/privacy/privacy.py"
 PIN_FAILED = 1
 
 
@@ -175,6 +188,7 @@ def start(argv: list[str]) -> int:
     (beside(box) / "install.json").write_text(json.dumps({
         "willow": pin["commit"], "add_ons": pin["add_ons"], "key": str(key),
         "words": str(words)}, indent=1) + "\n")  # fmt: skip
+    said = keep_index(box, root)
     me = "python runtime.py"
     print(f"your box is {box}")
     print(f"  your seal key is {key}: keep it; nothing here reads it")
@@ -184,7 +198,9 @@ def start(argv: list[str]) -> int:
         print(f"  it reads {f.split('=', 1)[0]} where it is")
     print(f"  your words list is {words}"
           f"{' (a first-day copy: add your own words)' if made_words else ''}")  # fmt: skip
-    print(f"\nNext:\n  {me} servers\n  {me} ask --box {box} your question")
+    print(f"  index: {said}")
+    print(f"\nNext:\n  {me} ask --box {box} your question")
+    print(f"  {me} servers\n  {me} suggest --box {box} --model NAME your question")
     return ALIVE
 
 
@@ -201,25 +217,139 @@ def pinned_root() -> Path:
     return root
 
 
+def load(root: Path, rel: str, name: str):
+    """A module of the pinned Willow, by its file, loaded once (osier's way:
+    ask runs Willow's bite in this program, which is what makes it fast)."""
+    if name in sys.modules:
+        return sys.modules[name]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    spec = importlib.util.spec_from_file_location(name, root / rel)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def index_of(box: Path) -> Path:
+    return beside(box) / "index"
+
+
+def keep_index(box: Path, root: Path) -> str:
+    """Bring the box's index current; say what index-cache said."""
+    at = index_of(box)
+    got = willow(INDEX_CACHE, "--box", box, "--to", at, root=root)
+    if at.is_dir():
+        os.chmod(at, 0o700)
+    return (got.stdout or got.stderr).strip()
+
+
+def lacking(root: Path, box: Path, question: str, doc: dict) -> dict:
+    """Beside each passage served, the question's content words it doesn't
+    hold, by the kernel's own matching, with the box's words list (osier's).
+    What is served, and its order, stay the kernel's."""
+    kernel = load(root, "kernel.py", "kernel")
+    want = sorted(set(kernel.words(question)) - kernel.FUNCTION)
+    try:
+        cfg = json.loads((box / "kernel.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cfg = {}
+    alias: dict = {}
+    if isinstance(cfg, dict) and "words" in cfg:
+        got, _, why = kernel.read_words(Path(cfg["words"]), box)
+        alias = got if not why and got else {}
+    for s in doc.get("served", []):
+        c = {"text": s["text"], "path": s["where"].rsplit(":", 1)[0]}
+        s["lacks"] = [w for w in want if not kernel.held_by(w, kernel.toks(c), alias)]
+    return doc
+
+
+def withheld(root: Path, doc: dict) -> dict:
+    """The same passages through privacy's own scrub: personal data and keys
+    withheld, and counted (osier's)."""
+    privacy = load(root, PRIVACY, "willow_privacy")
+    found: dict = {}
+    for s in doc.get("served", []):
+        listed = privacy.password_list(s["where"].rsplit(":", 1)[0])
+        s["text"] = privacy.scrub(s["text"], found, listed)
+    if "answer" in doc:
+        doc["answer"] = privacy.scrub(doc["answer"], found)
+    doc["withheld"] = dict(sorted(found.items()))
+    return doc
+
+
+def scrubbed(root: Path, out: str, err: str) -> tuple[str, str]:
+    """What a Willow command printed, through privacy, with what it withheld."""
+    privacy = load(root, PRIVACY, "willow_privacy")
+    found: dict = {}
+    out, err = privacy.scrub(out, found), privacy.scrub(err, found)
+    if found:
+        err += "withheld by privacy: " + ", ".join(
+            f"{n} {k}" for k, n in sorted(found.items())) + "\n"  # fmt: skip
+    return out, err
+
+
+def read(box: Path, question: str) -> dict:
+    """What `ask` prints, as a dict with its exit code; a refusal as
+    {"state": "refused", "why", "said", "code"}."""
+    try:
+        root = pinned_root()
+    except ValueError as e:
+        return {"state": "refused", "why": f"refused: the Willow pin doesn't hold: {e}\n",
+                "said": "", "code": PIN_FAILED}  # fmt: skip
+    if not (box / "kernel.json").is_file():
+        return {"state": "refused", "why": f"refused: {box} is not a box: start makes one\n",
+                "said": "", "code": REFUSED}  # fmt: skip
+    ib = load(root, INDEXED_BITE, "willow_indexed_bite")
+    at = index_of(box)
+    code, out, err = ib.bite(box, question, at, keep=True)
+    if at.is_dir():
+        os.chmod(at, 0o700)
+    try:
+        doc = json.loads(out)
+    except ValueError:  # a refusal: the kernel's words, untouched
+        return {"state": "refused", "why": err, "said": out, "code": code}
+    doc = withheld(root, lacking(root, box, question, doc))
+    doc["code"] = code
+    return doc
+
+
+def ask(argv: list[str]) -> int:
+    if len(argv) < 3 or argv[0] != "--box":
+        return refuse("ask --box BOX QUESTION")
+    doc = read(Path(argv[1]).resolve(), " ".join(argv[2:]))
+    code = doc.pop("code")
+    if doc["state"] == "refused":
+        print(doc["said"], end="")
+        print(doc["why"], end="", file=sys.stderr)
+        return code
+    print(json.dumps(doc, ensure_ascii=False))
+    return code
+
+
 def main(argv: list[str]) -> int:
     if argv == ["check"]:
         return willow_pin.main(["check"])
     if argv[:1] == ["start"]:
         return start(argv[1:])
+    if argv[:1] == ["ask"]:
+        return ask(argv[1:])
     if not argv or argv[0] not in VERBS:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return REFUSED
     script, verb = VERBS[argv[0]]
     try:
-        got = willow(script, verb, *argv[1:])
+        root = pinned_root()
     except ValueError as e:
         print(
             f"refused: the Willow pin doesn't hold, so nothing ran: {e}",
             file=sys.stderr,
         )
         return PIN_FAILED
-    sys.stdout.write(got.stdout)
-    sys.stderr.write(got.stderr.replace(Path(script).name, f"runtime.py {verb}"))
+    got = willow(script, verb, *argv[1:], root=root)
+    out, err = scrubbed(root, got.stdout, got.stderr)
+    sys.stdout.write(out)
+    sys.stderr.write(err.replace(Path(script).name, f"runtime.py {argv[0]}"))
     return got.returncode
 
 

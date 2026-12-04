@@ -7,12 +7,12 @@ import json
 from conftest import NOW, claims, rat, rows
 
 
-def ask(box, *argv):
-    return rat("ask", "--box", box, *argv, *NOW, "what goes in biscochitos")
+def suggest(box, *argv):
+    return rat("suggest", "--box", box, *argv, *NOW, "what goes in biscochitos")
 
 
-def test_ask_suggests_from_the_box_and_waits_on_the_seal(box, server):
-    got = ask(box, "--url", server.url, "--model", "gemma3:4b")
+def test_suggest_suggests_from_the_box_and_waits_on_the_seal(box, server):
+    got = suggest(box, "--url", server.url, "--model", "gemma3:4b")
     assert got.returncode == 0, got.stdout + got.stderr
     assert got.stdout.startswith("Lard, not butter [1].\npass  proposal:")
     assert "waiting on your seal" in got.stdout
@@ -22,14 +22,16 @@ def test_ask_suggests_from_the_box_and_waits_on_the_seal(box, server):
 
 
 def test_only_the_served_passage_reaches_the_model(box, server):
-    ask(box, "--url", server.url, "--model", "gemma3:4b")
+    suggest(box, "--url", server.url, "--model", "gemma3:4b")
     sent = json.dumps(server.sent)
     assert "anise seed" in sent and str(box) not in sent
 
 
 def test_the_ladder_steps_and_the_question_is_bitten_once(box, server):
     server.fail["qwen3:8b"] = 503
-    got = ask(box, "--url", server.url, "--model", "qwen3:8b", "--model", "gemma3:4b")
+    got = suggest(
+        box, "--url", server.url, "--model", "qwen3:8b", "--model", "gemma3:4b"
+    )
     assert got.returncode == 0, got.stdout + got.stderr
     assert got.stdout.startswith(
         f"stepped: qwen3:8b at {server.url} overloaded; asking gemma3:4b\n"
@@ -39,14 +41,14 @@ def test_the_ladder_steps_and_the_question_is_bitten_once(box, server):
 
 
 def test_a_question_the_box_cant_answer_never_reaches_a_model(box, server):
-    got = rat("ask", "--box", box, "--url", server.url, "--model", "gemma3:4b", *NOW,
+    got = rat("suggest", "--box", box, "--url", server.url, "--model", "gemma3:4b", *NOW,
               "how do I rebuild a carburetor")  # fmt: skip
     assert got.returncode == 42
     assert server.sent == []
 
 
 def test_a_url_off_this_machine_is_refused_before_anything_is_sent(box):
-    got = ask(box, "--url", "http://example.com/v1", "--model", "gemma3:4b")
+    got = suggest(box, "--url", "http://example.com/v1", "--model", "gemma3:4b")
     assert got.returncode == 2
     assert "not on this machine" in got.stdout + got.stderr
 
@@ -71,8 +73,8 @@ def test_no_server_running_is_42():
 
 
 def test_a_bad_command_line_is_refused_naming_rat():
-    got = rat("ask", "--nonsense")
-    assert got.returncode == 2 and "runtime.py ask" in got.stderr
+    got = rat("suggest", "--nonsense")
+    assert got.returncode == 2 and "runtime.py suggest" in got.stderr
     assert rat("seal").returncode == 2
     assert rat().returncode == 2
 
@@ -92,7 +94,7 @@ def test_nothing_runs_on_a_willow_that_differs(tmp_path, monkeypatch, server):
     assert server.sent == []
 
 
-def test_ask_on_a_real_model_when_one_runs(box):
+def test_suggest_on_a_real_model_when_one_runs(box):
     """RAT_MODEL_URL and RAT_MODEL name a real model on this machine; with
     none this says so and skips."""
     import os
@@ -102,8 +104,16 @@ def test_ask_on_a_real_model_when_one_runs(box):
     url, model = os.environ.get("RAT_MODEL_URL"), os.environ.get("RAT_MODEL")
     if not url or not model:
         pytest.skip("no real model named (RAT_MODEL_URL, RAT_MODEL)")
-    got = ask(box, "--url", url, "--model", model)
+    got = suggest(box, "--url", url, "--model", model)
     assert got.returncode in (0, 42), got.stdout + got.stderr
     assert [r["kind"] for r in rows(box)].count("bite") == 1
     if got.returncode == 0:
         assert "waiting on your seal" in got.stdout
+
+
+def test_what_suggest_prints_goes_through_privacy(box, server):
+    server.reply = "Lard, not butter [1]; call 505-555-0142."
+    got = suggest(box, "--url", server.url, "--model", "gemma3:4b")
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "505-555-0142" not in got.stdout and "[withheld: phone]" in got.stdout
+    assert "withheld by privacy: 1 phone" in got.stderr

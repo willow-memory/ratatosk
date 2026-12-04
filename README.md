@@ -42,15 +42,27 @@ of the others Willow's local-model knows.
 
 ## Use it
 
+    python runtime.py ask --box ~/rat-box when does the first frost come
+
+`ask` is your box's answer with no model: the passages the kernel serves for
+the question, from an index kept beside the box (Willow's indexed-bite,
+brought current first, so a file you changed is read again). It is the
+kernel's own bite, with the same passages and the same row on your record,
+in a fraction of the time. Each passage says what it `lacks`, the question's
+words it doesn't hold, and personal numbers and keys are withheld from what
+prints (Willow's privacy) and counted.
+
     python runtime.py servers
     python runtime.py window --url http://127.0.0.1:11434/v1 --model gemma3:4b
-    python runtime.py ask --box ~/willow-box --model qwen3:8b --model gemma3:4b \
+    python runtime.py suggest --box ~/rat-box --model qwen3:8b --model gemma3:4b \
         "what goes in biscochitos"
 
-`--model` more than once is a ladder: a model that is overloaded, rate
-limited, too small for the request, timed out or gone steps to the next.
-Each verb is a Willow add-on's own: `servers` and `ask` are local-model's,
-`window` is model-window's, and their cards say the rest.
+`suggest` has a model on this machine suggest an answer from only the
+passages served, and the suggestion waits on your seal, naming the model
+that gave it. `--model` more than once is a ladder: a model that is
+overloaded, rate limited, too small for the request, timed out or gone
+steps to the next. `servers` and `suggest` are Willow's local-model, and
+`window` is its model-window.
 
 ## Check a change
 

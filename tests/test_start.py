@@ -72,7 +72,7 @@ def test_several_places_are_read_where_they_are(tmp_path, notes):
     got = start(tmp_path, "--from", f"garden={notes}", "--from", f"kitchen={more}")
     assert got.returncode == 0, got.stderr
     assert not (tmp_path / "box-files").exists()
-    asked = rat("ask", "--box", tmp_path / "box", "--url", "http://127.0.0.1:9/v1",
+    asked = rat("suggest", "--box", tmp_path / "box", "--url", "http://127.0.0.1:9/v1",
                 "--model", "m", *NOW, "when does the first frost come")  # fmt: skip
     assert [r["kind"] for r in rows(tmp_path / "box")][-1] == "bite"
     assert asked.returncode == 42  # served, and no model was there to ask
