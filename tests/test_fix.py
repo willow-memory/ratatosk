@@ -4,6 +4,7 @@ your y. The model is the stand-in server."""
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 
@@ -99,6 +100,33 @@ def test_two_files_fixed_leaf_first_one_small_task_each(bug, server):
     assert [m["temperature"] for m in server.sent[:3]] == [0, 0.7, 0.7]
     assert [m["seed"] for m in server.sent[:3]] == [0, 1, 2]
     assert "response_format" not in first
+
+
+def test_the_same_bug_again_is_fixed_from_the_book_with_no_model(bug, server):
+    server.replies = [UNITS_FIXED] * 3
+    got = fix(bug, server, "y", "y")
+    assert got.returncode == 0, got.stdout
+    assert got.stdout.count("kept   fix row") == 2, "the model's fix and code's"
+    (bug / "src" / "units.py").write_text(UNITS)
+    (bug / "src" / "client.py").write_text(CLIENT)
+    asked = len(server.sent)
+    again = fix(bug, server, "y", "y")
+    assert again.returncode == 0, again.stdout
+    assert again.stdout.count("no model was asked: a kept fix passes") == 2
+    assert "kept   fix row" not in again.stdout, "a fix from the book isn't kept twice"
+    assert len(server.sent) == asked, "no model was asked the second time"
+    assert "return seconds * 1000" in (bug / "src" / "units.py").read_text()
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_your_no_keeps_nothing(bug, server):
+    server.replies = [UNITS_FIXED] * 3
+    fix(bug, server, "n")
+    rows = [
+        json.loads(x)
+        for x in (bug.parent / "box" / "record.jsonl").read_text().splitlines()
+    ]
+    assert not [r for r in rows if r["kind"] == "fix"]
 
 
 def test_how_many_runs_pass_and_agree_is_shown(bug, server):

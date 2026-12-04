@@ -168,6 +168,12 @@ the function, fixed. The rest is code:
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,
   name or attribute that isn't there, a line says which ones near it are
   (`There is no key 'retry'. The keys near it in this code: 'retries'.`).
+- **The book first.** Each fix you allow is kept on the box's record by
+  Willow's fix-book, by its shape: the kind of failure, and the edit with the
+  missing key, the one near it, or a number scaled by what the assert wanted
+  over what it got. The next failure of that kind gets the kept fixes
+  replayed and tested before anything else; one that passes is shown, and no
+  model is asked. A fix from the book isn't kept twice.
 - **Code fixes what it can by itself.** When the missing key, name or
   attribute has exactly one near it, code puts that one in its place and runs
   the tests. If they pass, that is the fix shown to you, and no model is asked.
@@ -189,7 +195,9 @@ the task carried the near-key line, every run hid the wrong key behind a
 default, and the tests passed it. With code making the near-key fix itself,
 a 3B coder fixes the whole bug in under twenty seconds: the wrong unit by the
 model (two runs of three), the wrong key by code. A 1.5B coder still can't
-fix the wrong unit in nine runs.
+fix the wrong unit in nine runs. Once the 3B had fixed it and you had
+allowed it, the same bug again took no model at all, and neither did a new
+one of the same shape (`minutes * 6` where the test wanted `* 60`).
 
 ## Whether a model is still the one you trusted
 

@@ -18,7 +18,10 @@ answers with that function, fixed. Everything else is code:
 - **What it reads.** The functions it calls from the repository and the
   module-level names those read; for a key, name or attribute the failure
   says isn't there, the ones near it, found by difflib.
-- **Code's own fix first.** A missing key, name or attribute with exactly
+- **The book first.** Fixes you allowed before, kept by Willow's fix-book
+  by their shape, replayed on this function and tested; one that passes
+  needs no model. Each fix you allow, not from the book, is kept.
+- **Code's own fix next.** A missing key, name or attribute with exactly
   one near it is replaced by that one and tested; if that passes, no model
   is asked.
 - **N runs of the same task** (3 by default), each a new chat with no
@@ -40,9 +43,11 @@ from __future__ import annotations
 
 import ast
 import difflib
+import json
 import keyword
 import re
 import sys
+import tempfile
 import textwrap
 import urllib.request
 from pathlib import Path
@@ -51,6 +56,7 @@ import seat
 import tools
 
 HOOK_CHECKS = seat.HOOK_CHECKS
+BOOK = "adapters/stdlib/fix-book/fix_book.py"
 TASK = "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE."
 ASK = "Reply with the whole function, fixed, in one ```python block, and nothing else."
 #: the most tasks one fix runs
@@ -378,8 +384,16 @@ class Fix:
     def one(self, t: Target) -> bool:
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
-        got = []
-        for old, new, code in renamed(t.failure, t.source(), uses(t)):
+        got, booked = [], False
+        for row, code in self.book(t):
+            ok, _ = self.tested(t, code)
+            say(f"  book   row {row}: {'passes' if ok else 'fails'}")
+            if ok:
+                got.append((code, ok))
+                booked = True
+                say("  no model was asked: a kept fix passes")
+                break
+        for old, new, code in [] if got else renamed(t.failure, t.source(), uses(t)):
             ok, words = self.tested(t, code)
             say(f"  code   '{old}' to '{new}': {'passes' if ok else 'fails'}")
             if ok:
@@ -423,8 +437,39 @@ class Fix:
         if not self.s.allowed(seat.diff(t.rel, before, after)):
             say("  not changed")
             return False
+        was = textwrap.dedent(t.source())
+        chosen = next(c for c, ok in got if ok and t.put(c) == after)
         t.p.write_text(after, encoding="utf-8")
+        if not booked:
+            self.keep(t, was, textwrap.dedent(chosen))
         return True
+
+    def book(self, t: Target) -> list[tuple[int, str]]:
+        """(row, function) of each kept fix fix-book replays on this one."""
+        with tempfile.TemporaryDirectory() as d:
+            f, c, u = (Path(d) / n for n in ("failure", "code", "uses"))
+            f.write_text(t.failure, encoding="utf-8")
+            c.write_text(textwrap.dedent(t.source()), encoding="utf-8")
+            u.write_text(uses(t), encoding="utf-8")
+            got = self.s.rt.willow(BOOK, "try", "--box", self.s.box, "--failure", f,
+                                   "--code", c, "--uses", u, "--json", root=self.s.root)  # fmt: skip
+        if got.returncode == 2:
+            self.s.say(f"  book   {got.stderr.strip()}")
+        if got.returncode != 0:
+            return []
+        return [(g["row"], g["code"]) for g in json.loads(got.stdout)]
+
+    def keep(self, t: Target, before: str, after: str) -> None:
+        """The fix you allowed, kept in the book by its shape."""
+        with tempfile.TemporaryDirectory() as d:
+            f, b, a = (Path(d) / n for n in ("failure", "before", "after"))
+            f.write_text(t.failure, encoding="utf-8")
+            b.write_text(before, encoding="utf-8")
+            a.write_text(after, encoding="utf-8")
+            got = self.s.rt.willow(BOOK, "keep", "--box", self.s.box, "--failure", f,
+                                   "--before", b, "--after", a, "--where", t.rel, root=self.s.root)  # fmt: skip
+        said = (got.stdout if got.returncode == 0 else got.stderr).strip().splitlines()
+        self.s.say(f"  kept   {said[0] if said else f'exit {got.returncode}'}")
 
     def held(self, t: Target, before: str, after: str) -> str | None:
         """hook-guard and hook-leaks on the change, as an Edit."""
