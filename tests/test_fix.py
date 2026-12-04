@@ -119,6 +119,77 @@ def test_the_same_bug_again_is_fixed_from_the_book_with_no_model(bug, server):
     assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
 
 
+def test_a_fix_most_people_make_needs_no_model_and_is_kept(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "pages.py").write_text("def pages(items, per):\n    return items / per\n")
+    (r / "test_pages.py").write_text(
+        "from pages import pages\n\n\ndef test_pages():\n    assert pages(7, 2) == 3\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    assert "shape  / to // (169 human fixes): passes" in got.stdout
+    assert "no model was asked: a fix most people make passes" in got.stdout
+    assert "kept   fix row" in got.stdout, "allowed, it is kept like any other"
+    assert server.sent == []
+    assert "items // per" in (r / "pages.py").read_text()
+
+
+def test_two_bugs_in_one_file_and_the_fix_that_leaves_fewest_failing(tmp_path, server):
+    """Another bug's test in the same file still fails while this one is
+    fixed; and of the fixes that pass, the one that leaves fewest failing wins,
+    not the first: False to True makes one more test pass, if not to if two."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "shop.py").write_text(
+        'def can_ship(order):\n    if not order.get("paid"):\n        return True\n    return False\n\n\n'
+        "def first_items(items, n):\n    return items[1:n]\n"
+    )
+    (r / "test_shop.py").write_text(
+        "from shop import can_ship, first_items\n\n\n"
+        'def test_paid():\n    assert can_ship({"paid": True}) is True\n\n\n'
+        'def test_unpaid():\n    assert can_ship({"paid": False}) is False\n\n\n'
+        'def test_first():\n    assert first_items(["a", "b", "c"], 2) == ["a", "b"]\n'
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\ny\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    out = got.stdout
+    assert (
+        "shape  False to True (488 human fixes): passes, 2 other still failing" in out
+    )
+    assert (
+        "shape  if not x to if x (52 human fixes): passes, 1 other still failing" in out
+    )
+    assert "shape  1 to 0 (156 human fixes): passes" in out
+    text = (r / "shop.py").read_text()
+    assert (
+        'if order.get("paid")' in text
+        and "return False" in text
+        and "items[0:n]" in text
+    )
+    assert server.sent == []
+
+
 def test_your_no_keeps_nothing(bug, server):
     server.replies = [UNITS_FIXED] * 3
     fix(bug, server, "n")

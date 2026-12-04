@@ -174,6 +174,14 @@ the function, fixed. The rest is code:
   over what it got. The next failure of that kind gets the kept fixes
   replayed and tested before anything else; one that passes is shown, and no
   model is asked. A fix from the book isn't kept twice.
+- **Then the starter shapes**, after code's own fix: the eighteen one-token
+  fixes human-written fixes in popular Python projects made most often
+  (`True` to `False`, an off-by-one, `/` to `//`, `if not`), counted from
+  PySStuBs (CC BY 4.0). One you allow is kept.
+- **Fewest left failing.** A fix passes when no test fails that didn't
+  before, fewer fail, and its own test passes, so another bug's test in the
+  same file can still fail. Of the fixes that pass at a step, the one that
+  leaves fewest failing is shown, not the first.
 - **Code fixes what it can by itself.** When the missing key, name or
   attribute has exactly one near it, code puts that one in its place and runs
   the tests. If they pass, that is the fix shown to you, and no model is asked.

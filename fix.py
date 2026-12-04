@@ -21,6 +21,9 @@ answers with that function, fixed. Everything else is code:
 - **The book first.** Fixes you allowed before, kept by Willow's fix-book
   by their shape, replayed on this function and tested; one that passes
   needs no model. Each fix you allow, not from the book, is kept.
+- **Then the starter shapes**, after code's own fix: the one-token fixes
+  most people make (True to False, an off-by-one, / to //, if not), counted
+  from human-written fixes; one you allow is kept.
 - **Code's own fix next.** A missing key, name or attribute with exactly
   one near it is replaced by that one and tested; if that passes, no model
   is asked.
@@ -100,6 +103,15 @@ def failures(said: str) -> list[tuple[str, list[str]]]:
     return out
 
 
+def failed_ids(words: str) -> set[str]:
+    """The ids of the tests hook-checks' words say failed."""
+    return {
+        line.split()[1]
+        for line in words.splitlines()
+        if line.startswith(("FAILED ", "ERROR ")) and len(line.split()) > 1
+    }
+
+
 def defs(p: Path) -> list[ast.FunctionDef]:
     try:
         tree = ast.parse(p.read_text(encoding="utf-8"))
@@ -121,8 +133,9 @@ def span(fn) -> tuple[int, int]:
 class Target:
     """A function to fix: its file, its name, its lines, and the failure."""
 
-    def __init__(self, repo: Path, p: Path, fn, failure: str):
+    def __init__(self, repo: Path, p: Path, fn, failure: str, test: str = ""):
         self.repo, self.p, self.name, self.failure = repo, p, fn.name, failure
+        self.test = test  # the failing test this task came from
         self.first, self.last = span(fn)
 
     @property
@@ -165,7 +178,7 @@ def targets(repo: Path, said: str) -> list[Target]:
                 None,
             )
             if hit:
-                out.append(Target(repo, p, hit, failure))
+                out.append(Target(repo, p, hit, failure, name))
                 break
         if hit or not frames:
             continue
@@ -175,7 +188,7 @@ def targets(repo: Path, said: str) -> list[Target]:
         for called in CALL.findall(line):
             found = defined(repo, called)
             if found:
-                out.append(Target(repo, found[0], found[1], failure))
+                out.append(Target(repo, found[0], found[1], failure, name))
                 break
     seen, uniq = set(), []
     for t in out:
@@ -336,6 +349,7 @@ def leaf_first(repo: Path, ts: list[Target]) -> list[Target]:
 class Fix:
     def __init__(self, s: seat.Seat, runs: int, tests: list[str]):
         self.s, self.runs, self.tests = s, runs, tests
+        self.base: set[str] = set()
 
     def checks(self, rel: str) -> tuple[bool, str]:
         py = ["--python", self.s.python] if self.s.python else []
@@ -356,8 +370,9 @@ class Fix:
                 )
         return n, "\n".join(said)
 
-    def tried(self, t: Target, run: int) -> tuple[str, bool, str]:
-        """(the code it gave, whether its tests pass, what they said)."""
+    def tried(self, t: Target, run: int) -> tuple[str, bool, str, int]:
+        """(the code it gave, whether its tests pass, what they said, how
+        many tests still fail)."""
         text = (f"{TASK}\n\nWhat fails:\n{self.s.shown(t.failure)}\n\n"
                 f"The code, from {t.rel}:\n```python\n{self.s.shown(t.source())}\n```\n\n")  # fmt: skip
         used = uses(t)
@@ -369,59 +384,94 @@ class Fix:
         text += ASK
         code = code_of(post(self.s.url, self.s.model, text, run))
         if not re.search(rf"\bdef\s+{re.escape(t.name)}\s*\(", code):
-            return code, False, f"it didn't answer with {t.name}"
+            return code, False, f"it didn't answer with {t.name}", 0
         return (code, *self.tested(t, code))
 
-    def tested(self, t: Target, code: str) -> tuple[bool, str]:
-        """CODE in the function's place, compiled and tested; the file put back."""
+    def tested(self, t: Target, code: str) -> tuple[bool, str, int]:
+        """CODE in the function's place, compiled and tested; the file put
+        back. It passes when every test passes, or when it compiles, no test
+        fails that didn't before, fewer fail, and this task's test is not
+        among them: another bug's test in the same file may still fail."""
         before = t.p.read_text(encoding="utf-8")
         try:
             t.p.write_text(t.put(code), encoding="utf-8")
-            return self.checks(t.rel)
+            ok, words = self.checks(t.rel)
         finally:
             t.p.write_text(before, encoding="utf-8")
+        if ok or "doesn't compile" in words:
+            return ok, words, 0
+        after = failed_ids(words)
+        mine = [
+            i for i in after if t.test and i.endswith("::" + t.test.replace(".", "::"))
+        ]
+        return bool(after) and after < self.base and not mine, words, len(after)
+
+    def stage(
+        self, t: Target, tries: list[tuple[str, str]]
+    ) -> list[tuple[str, bool, int]]:
+        """Each (label, code) tested and said; the one that leaves the fewest
+        tests failing, first of equals, as [(code, True, left)], or []."""
+        best = None
+        for label, code in tries:
+            ok, _, left = self.tested(t, code)
+            self.s.say(f"  {label}: " + ("fails" if not ok else "passes" if not left
+                                         else f"passes, {left} other still failing"))  # fmt: skip
+            if ok and (best is None or left < best[2]):
+                best = (code, True, left)
+                if not left:
+                    break
+        return [best] if best else []
 
     def one(self, t: Target) -> bool:
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
-        got, booked = [], False
-        for row, code in self.book(t):
-            ok, _ = self.tested(t, code)
-            say(f"  book   row {row}: {'passes' if ok else 'fails'}")
-            if ok:
-                got.append((code, ok))
-                booked = True
-                say("  no model was asked: a kept fix passes")
-                break
-        for old, new, code in [] if got else renamed(t.failure, t.source(), uses(t)):
-            ok, words = self.tested(t, code)
-            say(f"  code   '{old}' to '{new}': {'passes' if ok else 'fails'}")
-            if ok:
-                got.append((code, ok))
-                say("  no model was asked: code's own fix passes")
+        self.base = failed_ids(self.checks(t.rel)[1])  # what fails before any try
+        found = self.book(t)
+        kept = [(f"book   {lb}", c) for lb, c, starter in found if not starter]
+        own = [
+            (f"code   '{o}' to '{n}'", c)
+            for o, n, c in renamed(t.failure, t.source(), uses(t))
+        ]
+        shapes = [(f"shape  {lb}", c) for lb, c, starter in found if starter]
+        got: list[
+            tuple[str, bool, int]
+        ] = []  # (code, passes, how many tests still fail)
+        booked = False
+        for stage, why in ((kept, "a kept fix passes"), (own, "code's own fix passes"),
+                           (shapes, "a fix most people make passes")):  # fmt: skip
+            got = self.stage(t, stage)
+            if got:
+                booked = stage is kept
+                say(f"  no model was asked: {why}")
                 break
         asked = 0 if got else self.runs
         for run in range(asked):
             try:
-                code, ok, words = self.tried(t, run)
+                code, ok, words, left = self.tried(t, run)
             except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
                 say(f"  the model didn't answer: {self.s.url} ({e.__class__.__name__})")
                 return False
-            got.append((code, ok))
-            say(
-                f"  run {run + 1}  {'passes' if ok else words.splitlines()[0][:120] if words else 'fails'}"
-            )
+            got.append((code, ok, left))
+            said = "passes" if ok and not left else f"passes, {left} other still failing" if ok else (
+                words.splitlines()[0][:120] if words else "fails")  # fmt: skip
+            say(f"  run {run + 1}  {said}")
         before = t.p.read_text(encoding="utf-8")
-        passing = [t.put(c) for c, ok in got if ok]
+        passing = [t.put(c) for c, ok, _ in got if ok]
         if not passing:
             say(f"  no run fixed {t.name}; nothing was changed")
             return False
-        still = {t.put(c): masks(t.failure, c) for c, ok in got if ok}
-        # One that reads what is there, then the fix most runs agree on, then
-        # among equals the one that changes least.
+        still = {t.put(c): masks(t.failure, c) for c, ok, _ in got if ok}
+        left = {t.put(c): n for c, ok, n in got if ok}
+        # Fewest tests still failing; then one that reads what is there; then
+        # the fix most runs agree on; then among equals the one that changes least.
         after = max(
             dict.fromkeys(passing),
-            key=lambda a: (not still[a], passing.count(a), -changed(before, a)),
+            key=lambda a: (
+                -left[a],
+                not still[a],
+                passing.count(a),
+                -changed(before, a),
+            ),
         )
         blocked = self.held(t, before, after)
         if blocked:
@@ -438,14 +488,15 @@ class Fix:
             say("  not changed")
             return False
         was = textwrap.dedent(t.source())
-        chosen = next(c for c, ok in got if ok and t.put(c) == after)
+        chosen = next(c for c, ok, _ in got if ok and t.put(c) == after)
         t.p.write_text(after, encoding="utf-8")
         if not booked:
             self.keep(t, was, textwrap.dedent(chosen))
         return True
 
-    def book(self, t: Target) -> list[tuple[int, str]]:
-        """(row, function) of each kept fix fix-book replays on this one."""
+    def book(self, t: Target) -> list[tuple[str, str, bool]]:
+        """(what it is, function, whether a starter shape) of each fix
+        fix-book replays on this one: the kept rows, then the starter shapes."""
         with tempfile.TemporaryDirectory() as d:
             f, c, u = (Path(d) / n for n in ("failure", "code", "uses"))
             f.write_text(t.failure, encoding="utf-8")
@@ -457,7 +508,11 @@ class Fix:
             self.s.say(f"  book   {got.stderr.strip()}")
         if got.returncode != 0:
             return []
-        return [(g["row"], g["code"]) for g in json.loads(got.stdout)]
+        return [
+            (f"row {g['row']}", g["code"], False) if g["row"] is not None
+            else (f"{g['starter']} ({g['count']} human fixes)", g["code"], True)
+            for g in json.loads(got.stdout)
+        ]  # fmt: skip
 
     def keep(self, t: Target, before: str, after: str) -> None:
         """The fix you allowed, kept in the book by its shape."""
