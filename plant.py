@@ -3,6 +3,8 @@ fix` to find blind. Python 3.9+, standard library only.
 
     python plant.py make --lib LIB --to DIR --python PY [--modules A,B] [--each N] [--seed S]
     python plant.py run  --plants DIR --url URL --model NAME --python PY [--runs N] [--model-only]
+                         [--part K/N [--past RESULTS.json ...]]
+    python plant.py sum  --plants DIR --model NAME [--model-only]
 
 `make` takes modules of a Python standard library, LIB (an extracted
 CPython source's Lib folder: written by people, and each with its own
@@ -20,6 +22,15 @@ how it went (fixed, and whether the line came back as it was; by the book,
 code, a starter shape or the model; how many model calls) and writes
 DIR/results-MODEL.json. With `--model-only` the model is asked alone, so a
 plant that a starter shape undoes doesn't count for the model.
+
+`--part K/N` runs only the Kth of N parts, so a long run can go in pieces
+that each end before a time limit; each part writes
+DIR/results-MODEL-part-K-of-N.json and `sum` adds the parts up. The plants
+are cut by Willow's test-shards: by how long each took in the RESULTS files
+of an earlier run (their average, when more than one names it), longest
+first, each to the part with the least so far, so the parts end about
+together. A plant no earlier run has counts as the median of the others; with
+no RESULTS each counts the same. Every plant is in exactly one part.
 """
 
 from __future__ import annotations
@@ -209,11 +220,61 @@ def make(o: dict) -> int:
     return 0 if kept else 42
 
 
+def results_name(o: dict) -> str:
+    alone = "--model-only" in o
+    return re.sub(r"[^\w.-]", "_", o["--model"]) + ("-model-only" if alone else "")
+
+
+def part_of(spec: str) -> tuple[int, int] | None:
+    """(K, N) of "K/N", or None when it isn't one part of at least one."""
+    m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", spec)
+    if not m or int(m[1]) > int(m[2]):
+        return None
+    return int(m[1]), int(m[2])
+
+
+def past_ms(files: list[str]) -> dict[str, int]:
+    """{plant id: whole milliseconds it took}, averaged over the files that
+    name it. OSError or ValueError for a file that can't be read."""
+    seen: dict[str, list[float]] = {}
+    for f in files:
+        for r in json.loads(Path(f).read_text(encoding="utf-8")):
+            seen.setdefault(r["id"], []).append(float(r["seconds"]))
+    return {k: round(1000 * sum(v) / len(v)) for k, v in seen.items()}
+
+
+def parts(ids: list[str], past: dict[str, int], n: int) -> list[list[str]]:
+    """The plants cut into n parts by Willow's test-shards."""
+    import runtime
+    import willow_pin
+
+    shards = runtime.load(willow_pin.default_root(), "adapters/stdlib/test-shards/shards.py",
+                          "willow_test_shards")  # fmt: skip
+    known = [past[i] for i in ids if i in past]
+    middle = shards.median(known) if known else 1000
+    return shards.split({i: past.get(i, middle) for i in ids}, n)
+
+
 def run(o: dict) -> int:
     d, python = Path(o["--plants"]), o["--python"]
     ps = json.loads((d / "plants.json").read_text(encoding="utf-8"))
     alone = "--model-only" in o
-    name = re.sub(r"[^\w.-]", "_", o["--model"]) + ("-model-only" if alone else "")
+    name = results_name(o)
+    if "--part" in o:
+        k, n = part_of(o["--part"])
+        try:
+            past = past_ms(o.get("--past", []))
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"refused: can't read the earlier results ({e.__class__.__name__})",
+                  file=sys.stderr)  # fmt: skip
+            return 2
+        mine = set(parts([p["id"] for p in ps], past, n)[k - 1])
+        ps = [p for p in ps if p["id"] in mine]
+        known = [past[p["id"]] for p in ps if p["id"] in past]
+        print(f"part {k}/{n}: {len(ps)} plants"
+              + (f", {sum(known) / 1000:.0f}s last time for {len(known)} of them" if known else ""),
+              flush=True)  # fmt: skip
+        name += f"-part-{k}-of-{n}"
     results = []
     for p in ps:
         work = d / "runs" / name / p["id"]
@@ -268,26 +329,63 @@ def run(o: dict) -> int:
     return 0
 
 
+def total(o: dict) -> int:
+    """The parts of one run, added up into DIR/results-MODEL.json."""
+    d, name = Path(o["--plants"]), results_name(o)
+    ids = [p["id"] for p in json.loads((d / "plants.json").read_text(encoding="utf-8"))]
+    got: dict[str, dict] = {}
+    for f in sorted(d.glob(f"results-{name}-part-*-of-*.json")):
+        if not re.fullmatch(
+            re.escape(name) + r"-part-\d+-of-\d+", f.stem[len("results-") :]
+        ):
+            continue
+        for r in json.loads(f.read_text(encoding="utf-8")):
+            got[r["id"]] = r
+    results = [got[i] for i in ids if i in got]
+    missing = [i for i in ids if i not in got]
+    (d / f"results-{name}.json").write_text(
+        json.dumps(results, indent=1) + "\n", encoding="utf-8"
+    )
+    print(f"{sum(r['fixed'] for r in results)} of {len(results)} fixed, "
+          f"{sum(r['restored'] for r in results)} as they were; "
+          f"{sum(r['model_calls'] for r in results)} model calls")  # fmt: skip
+    if missing:
+        print(
+            f"{len(missing)} of {len(ids)} plants in no part yet: {', '.join(missing)}"
+        )
+        return 42
+    return 0
+
+
 def main(argv: list[str]) -> int:
     verbs = {"make": ({"--lib", "--to", "--python"}, {"--modules", "--each", "--seed"}),
-             "run": ({"--plants", "--url", "--model", "--python"}, {"--runs"})}  # fmt: skip
+             "run": ({"--plants", "--url", "--model", "--python"}, {"--runs", "--part"}),
+             "sum": ({"--plants", "--model"}, set())}  # fmt: skip
     if not argv or argv[0] not in verbs:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
     need, may = verbs[argv[0]]
     o, it = {}, iter(argv[1:])
     for a in it:
-        if a == "--model-only" and argv[0] == "run":
+        if a == "--model-only" and argv[0] in ("run", "sum"):
             o[a] = True
+        elif a == "--past" and argv[0] == "run":
+            o.setdefault(a, []).append(next(it, ""))
         elif a in need | may and a not in o:
             o[a] = next(it, "")
         else:
             print(__doc__.split("\n\n")[1], file=sys.stderr)
             return 2
-    if not need <= set(o) or "" in o.values():
+    bad = (
+        "--part" in o
+        and not part_of(o["--part"])
+        or "--past" in o
+        and ("--part" not in o or "" in o["--past"])
+    )
+    if not need <= set(o) or "" in o.values() or bad:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2
-    return make(o) if argv[0] == "make" else run(o)
+    return {"make": make, "run": run, "sum": total}[argv[0]](o)
 
 
 if __name__ == "__main__":

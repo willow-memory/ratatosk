@@ -24,6 +24,7 @@
     "sentence-check",
     "starter-words",
     "suspects",
+    "test-shards",
     "weights-card",
     "weights-pin"
   ],
@@ -96,6 +97,8 @@
     "adapters/deps/layered/README.md": "05750d088fe3e16442da91dd9c6a14deb2e18aef9ce5e34a7506bb2939c07b12",
     "adapters/deps/layered/layered.py": "7624ed609b67a65a575d0ba16957137225a5277898c3dd768984549edf56f05b",
     "adapters/deps/layered/requirements-floor.txt": "124ab46c7329e7d1bc6cbb77b445a58cd4a11cb4e6464579d2f440365f0f3224",
-    "adapters/deps/layered/requirements.txt": "124ab46c7329e7d1bc6cbb77b445a58cd4a11cb4e6464579d2f440365f0f3224"
+    "adapters/deps/layered/requirements.txt": "124ab46c7329e7d1bc6cbb77b445a58cd4a11cb4e6464579d2f440365f0f3224",
+    "adapters/stdlib/test-shards/README.md": "2343c736baa39630036fe0cd496252f063fad5d9c7f371136a31b7e291906a12",
+    "adapters/stdlib/test-shards/shards.py": "843505fd16d149e9b93d9f5418bb378f68afd30b05bfb19e381342112c2907a2"
   }
 }

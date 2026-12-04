@@ -229,6 +229,8 @@ one of the same shape (`minutes * 6` where the test wanted `* 60`).
 
     python plant.py make --lib LIB --to DIR --python PY [--each N]
     python plant.py run --plants DIR --url URL --model NAME --python PY [--model-only]
+        [--part K/N [--past RESULTS.json ...]]
+    python plant.py sum --plants DIR --model NAME [--model-only]
 
 `plant.py` measures `rat fix` on bugs no one has seen, in code people
 wrote: modules of a Python 3.9 standard library (an extracted CPython
@@ -238,6 +240,11 @@ counts), keeps the plants the module's tests catch, and gives each to `rat
 fix` blind, in a copy with a new box. `--model-only` measures the model
 alone, since a starter shape would undo its own plant. No CPython code is
 in rat.
+
+A run of every plant takes hours. `--part K/N` runs one of N parts, so each
+ends before a limit on how long a job may run; Willow's test-shards cuts
+them by how long each plant took in an earlier run's results, so the parts
+end about together, and `sum` adds the parts' results up.
 
 Two steps of `rat fix` came from it: when no try fixes the function a
 failure lands in, the next one up the trail, its caller, is the next task

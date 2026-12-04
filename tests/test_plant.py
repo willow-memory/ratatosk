@@ -74,3 +74,59 @@ def test_a_test_that_grows_without_end_fails_and_kills_nothing(tmp_path):
     )
     ok, last = plant.tests_pass(repo, "grow", sys.executable)
     assert not ok and "failed" in last
+
+
+def test_a_long_run_splits_into_parts_that_take_about_as_long(tmp_path):
+    import json
+
+    past = tmp_path / "results.json"
+    past.write_text(json.dumps([{"id": "a", "seconds": 900}, {"id": "b", "seconds": 600},
+                                {"id": "c", "seconds": 300}, {"id": "d", "seconds": 300}]))  # fmt: skip
+    got = plant.parts(["a", "b", "c", "d", "e"], plant.past_ms([str(past)]), 2)
+    # e, unseen, counts the median (450 s): a 900 | b 600 + e 450 ... longest first
+    assert sorted(sum(got, [])) == ["a", "b", "c", "d", "e"]
+    assert got == [["a", "c"], ["b", "d", "e"]]
+    # no earlier run: each counts the same
+    assert [len(p) for p in plant.parts(["a", "b", "c"], {}, 3)] == [1, 1, 1]
+
+
+def test_two_runs_count_as_their_average(tmp_path):
+    import json
+
+    one, two = tmp_path / "1.json", tmp_path / "2.json"
+    one.write_text(json.dumps([{"id": "a", "seconds": 10}, {"id": "b", "seconds": 1}]))
+    two.write_text(json.dumps([{"id": "a", "seconds": 20}]))
+    assert plant.past_ms([str(one), str(two)]) == {"a": 15000, "b": 1000}
+
+
+def test_a_part_is_one_of_at_least_one():
+    assert plant.part_of("2/3") == (2, 3)
+    for bad in ("0/3", "4/3", "1/0", "3", "1/3/4", "a/b", " 1/3"):
+        assert plant.part_of(bad) is None
+
+
+def test_the_parts_add_up_and_say_what_no_part_ran(tmp_path, capsys):
+    import json
+
+    (tmp_path / "plants.json").write_text(json.dumps([{"id": i} for i in "abc"]))
+    row = {"fixed": True, "restored": True, "model_calls": 2}
+    (tmp_path / "results-m-part-1-of-2.json").write_text(
+        json.dumps([{**row, "id": "b"}])
+    )
+    (tmp_path / "results-m-model-only-part-1-of-2.json").write_text(
+        json.dumps([{**row, "id": "c"}]))  # fmt: skip
+    assert plant.main(["sum", "--plants", str(tmp_path), "--model", "m"]) == 42
+    assert "2 of 3 plants in no part yet: a, c" in capsys.readouterr().out
+    (tmp_path / "results-m-part-2-of-2.json").write_text(
+        json.dumps([{**row, "id": "a", "fixed": False}, {**row, "id": "c"}]))  # fmt: skip
+    assert plant.main(["sum", "--plants", str(tmp_path), "--model", "m"]) == 0
+    assert "2 of 3 fixed" in capsys.readouterr().out
+    got = json.loads((tmp_path / "results-m.json").read_text())
+    assert [r["id"] for r in got] == ["a", "b", "c"]
+
+
+def test_a_part_or_past_that_isnt_one_is_refused(capsys):
+    base = ["run", "--plants", "d", "--url", "u", "--model", "m", "--python", "p"]
+    for extra in (["--part", "0/2"], ["--part", "3/2"], ["--past", "r.json"],
+                  ["--part", "1/2", "--past", ""]):  # fmt: skip
+        assert plant.main(base + extra) == 2
