@@ -197,7 +197,9 @@ def test_after_an_edit_the_tests_that_reach_it_are_run_for_the_model(repo, serve
         "checks src/net.py compiles; 1 test file reaches it (tests/test_net.py): 1 passed."
         in got.stdout
     )
-    assert told(server).endswith("(tests/test_net.py): 1 passed.")
+    assert told(server).endswith(
+        "(tests/test_net.py): 1 passed. Its checks pass: if that was the task, say Done."
+    )
 
 
 def test_what_failed_is_handed_back_and_only_that(repo, server):
@@ -209,6 +211,7 @@ def test_what_failed_is_handed_back_and_only_that(repo, server):
     words = told(server)
     assert "E   assert 4 == 5" in words
     assert words.endswith("FAILED tests/test_net.py::test_retry_limit - assert 4 == 5")
+    assert "say Done" not in words
     assert "test session starts" not in words
 
 

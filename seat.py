@@ -261,6 +261,8 @@ class Seat:
         if words:
             first = words.splitlines()[0]
             self.say(f"  checks {first}")
+        if words and code == 0 and doc.get("decision") != "block":
+            words += " Its checks pass: if that was the task, say Done."
         return words
 
     # ── the person's yes ─────────────────────────────────────────────────
