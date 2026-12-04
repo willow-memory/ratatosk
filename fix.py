@@ -44,6 +44,12 @@ answers with that function, fixed. Everything else is code:
 
 Willow's hook-guard and hook-leaks hold each change before you see it.
 
+`--layered MODEL --layers DIR --layered-python PY` asks, in place of a
+server, a model too big for this machine's memory, run a layer at a time
+from disk by Willow's layered add-on, in PY (the Python that has AirLLM),
+from the split `layered.py split` made. It answers greedily, so it is asked
+once a task.
+
 `--model-only` asks the model alone, the book, code's own fix and the starter
 shapes left out: to measure what a model does by itself.
 """
@@ -91,6 +97,30 @@ def post(url: str, model: str, text: str, run: int) -> str:
     with urllib.request.urlopen(req, timeout=900) as r:
         doc = json.loads(r.read().decode("utf-8"))
     return doc["choices"][0]["message"]["content"] or ""
+
+
+class Layered:
+    """A model run a layer at a time from disk by Willow's layered add-on,
+    asked through layered_chat.py in the Python that has AirLLM. It answers
+    greedily, so one run is all there is."""
+
+    def __init__(self, python: str, root: Path, model: Path, layers: Path):
+        self.python, self.root, self.model, self.layers = python, root, model, layers
+
+    def __call__(self, text: str, run: int) -> str:
+        import subprocess
+
+        got = subprocess.run(
+            [self.python, str(Path(__file__).resolve().parent / "layered_chat.py"),
+             str(self.root), str(self.model), str(self.layers)],
+            input=json.dumps([{"role": "user", "content": text}]),
+            capture_output=True, text=True, encoding="utf-8", timeout=7200, check=False,
+        )  # fmt: skip
+        if got.returncode != 0:
+            raise OSError(
+                (got.stderr.strip().splitlines() or [f"exit {got.returncode}"])[-1]
+            )
+        return json.loads(got.stdout)["reply"] or ""
 
 
 def code_of(reply: str) -> str:
@@ -361,9 +391,16 @@ def leaf_first(repo: Path, ts: list[Target]) -> list[Target]:
 
 class Fix:
     def __init__(
-        self, s: seat.Seat, runs: int, tests: list[str], model_only: bool = False
+        self,
+        s: seat.Seat,
+        runs: int,
+        tests: list[str],
+        model_only: bool = False,
+        ask=None,
     ):
         self.s, self.runs, self.tests, self.model_only = s, runs, tests, model_only
+        # one chat, and its reply: a server at the seat's URL, unless given
+        self.ask = ask or (lambda text, run: post(s.url, s.model, text, run))
         self.base: set[str] = set()
 
     def checks(self, rel: str) -> tuple[bool, str]:
@@ -397,7 +434,7 @@ class Fix:
         if hint:
             text += hint + "\n\n"
         text += ASK
-        code = code_of(post(self.s.url, self.s.model, text, run))
+        code = code_of(self.ask(text, run))
         if not re.search(rf"\bdef\s+{re.escape(t.name)}\s*\(", code):
             return code, False, f"it didn't answer with {t.name}", 0
         return (code, *self.tested(t, code))
@@ -631,8 +668,8 @@ class Fix:
 def main(argv: list[str]) -> int:
     import runtime
 
-    usage = ("fix --box BOX --url URL --model NAME [--repo DIR] [--python PY] [--runs N] "
-             "[--model-only] [TEST ...]")  # fmt: skip
+    usage = ("fix --box BOX (--url URL --model NAME | --layered MODEL --layers DIR "
+             "--layered-python PY) [--repo DIR] [--python PY] [--runs N] [--model-only] [TEST ...]")  # fmt: skip
     opts, tests, model_only = [], [], False
     it = iter(argv)
     for a in it:
@@ -642,10 +679,15 @@ def main(argv: list[str]) -> int:
             opts += [a, next(it, "")]
         else:
             tests.append(a)
-    o = runtime.options(
-        opts, {"--box", "--url", "--model", "--repo", "--python", "--runs"}
-    )
-    if o is None or not {"--box", "--url", "--model"} <= set(o) or "" in o.values():
+    o = runtime.options(opts, {"--box", "--url", "--model", "--repo", "--python", "--runs",
+                               "--layered", "--layers", "--layered-python"})  # fmt: skip
+    served = {"--url", "--model"}
+    layered = {"--layered", "--layers", "--layered-python"}
+    if o is None or "--box" not in o or "" in o.values():
+        return runtime.refuse(usage)
+    if not (served <= set(o) and not layered & set(o)) and not (
+        layered <= set(o) and not served & set(o)
+    ):
         return runtime.refuse(usage)
     if not o.get("--runs", "3").isdigit() or not 1 <= int(o.get("--runs", "3")) <= 9:
         return runtime.refuse(usage)
@@ -656,7 +698,11 @@ def main(argv: list[str]) -> int:
         )
     if not repo.is_dir():
         return runtime.refuse(f"{repo} is not a folder")
-    if not runtime.on_this_machine(o["--url"]):
+    if "--layered" in o:
+        for k in ("--layered", "--layers"):
+            if not Path(o[k]).is_dir():
+                return runtime.refuse(f"{o[k]} is not a folder")
+    elif not runtime.on_this_machine(o["--url"]):
         return runtime.refuse(f"{o['--url']} is not on this machine; nothing was sent")
     for t in tests:
         p = tools.inside(repo, t)
@@ -674,7 +720,16 @@ def main(argv: list[str]) -> int:
         tests = [p.relative_to(repo).as_posix() for p in sorted(repo.rglob("*.py"))
                  if seat.is_test(p.relative_to(repo)) and p.name != "conftest.py"
                  and not seat.SKIP & set(p.relative_to(repo).parts)]  # fmt: skip
-    s = seat.Seat(
-        repo, box, root, o["--url"], o["--model"], python=o.get("--python", "")
-    )
-    return Fix(s, int(o.get("--runs", "3")), tests, model_only).go()
+    runs, ask = int(o.get("--runs", "3")), None
+    if "--layered" in o:
+        model, layers = Path(o["--layered"]).resolve(), Path(o["--layers"]).resolve()
+        ask = Layered(o["--layered-python"], root, model, layers)
+        where, name = f"{layers.name}, a layer at a time", model.name
+        if runs > 1:  # greedy: every run would be the first
+            print("  layered answers greedily, so one run, not "
+                  f"{runs}: the rest would be the same")  # fmt: skip
+            runs = 1
+    else:
+        where, name = o["--url"], o["--model"]
+    s = seat.Seat(repo, box, root, where, name, python=o.get("--python", ""))
+    return Fix(s, runs, tests, model_only, ask).go()

@@ -208,4 +208,4 @@ def test_the_pin_rat_carries_holds():
         "hook-read-first", "index-cache", "indexed-bite", "local-model", "model-card",
         "model-drift", "model-window", "openai-compatible", "privacy", "same-way",
         "sentence-check", "starter-words", "suspects", "weights-card", "weights-pin"]  # fmt: skip
-    assert willow_pin.load()["deps"] == ["in-process"]
+    assert willow_pin.load()["deps"] == ["in-process", "layered"]

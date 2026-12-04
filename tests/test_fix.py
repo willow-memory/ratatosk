@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from conftest import ROOT, rat
@@ -477,3 +478,77 @@ def test_what_is_refused_before_anything_is_sent(bug, argv, said):
     )
     got = rat("fix", *box, "--repo", bug, *argv)
     assert got.returncode == 2 and said in got.stderr, got.stderr
+
+
+# ── --layered: a model run a layer at a time, through Willow's layered ─────
+
+
+def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
+    """A stand-in plays the Python that has AirLLM: it is handed
+    layered_chat.py, the pinned Willow, the model and its layers, and the
+    chat on standard input."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text("def cents(amount):\n    return round(amount * 10)\n")
+    (r / "test_money.py").write_text(
+        "from money import cents\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    model, layers, heard = (
+        tmp_path / "Coder-7B",
+        tmp_path / "layers",
+        tmp_path / "heard.json",
+    )
+    model.mkdir()
+    layers.mkdir()
+    stub = tmp_path / "airllm-python"
+    stub.write_text(
+        f"#!{sys.executable}\nimport json, sys\n"
+        f"open({str(heard)!r}, 'w').write(json.dumps([sys.argv[1:], json.load(sys.stdin)]))\n"
+        "print(json.dumps({'reply': '```python\\ndef cents(amount):\\n"
+        "    return round(amount * 100)\\n```'}))\n"
+    )
+    stub.chmod(0o755)
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--layered", model, "--layers", layers, "--layered-python", stub, "--repo", r,
+         "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "layered answers greedily, so one run, not 3" in out
+    assert "rat fix in" in out and "Coder-7B: 1 test fail" in out
+    assert "run 1  passes" in out and "run 2" not in out
+    assert "amount * 100" in (r / "money.py").read_text()
+    argv, chat = json.loads(heard.read_text())
+    assert argv[0].endswith("layered_chat.py") and argv[2:] == [str(model), str(layers)]
+    assert (Path(argv[1]) / "adapters/deps/layered/layered.py").is_file(), (
+        "the pinned Willow"
+    )
+    assert chat[0]["role"] == "user" and "THIS IS YOUR TASK" in chat[0]["content"]
+
+
+def test_layered_or_a_url_never_both_nor_half(tmp_path):
+    base = [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path]
+    for more in (["--url", "http://127.0.0.1:1/v1"],
+                 ["--layered", tmp_path, "--layers", tmp_path],
+                 ["--url", "http://127.0.0.1:1/v1", "--model", "m", "--layered", tmp_path,
+                  "--layers", tmp_path, "--layered-python", sys.executable]):  # fmt: skip
+        got = subprocess.run([*base, *more], capture_output=True, text=True, cwd=ROOT)
+        assert got.returncode == 2 and "--layered MODEL" in got.stderr, more
+
+
+def test_layered_chat_refuses_a_split_that_isnt_whole(tmp_path):
+    import willow_pin
+
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "layered_chat.py"), str(willow_pin.default_root()),
+         str(tmp_path), str(tmp_path)],
+        input="[]", capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert got.returncode == 42 and "has no layered.json: split it first" in got.stderr
+    got = subprocess.run([sys.executable, str(ROOT / "layered_chat.py")], capture_output=True,
+                         text=True)  # fmt: skip
+    assert got.returncode == 2 and "layered_chat.py" in got.stderr

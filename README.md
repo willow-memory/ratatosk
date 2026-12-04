@@ -201,6 +201,14 @@ the function, fixed. The rest is code:
   agreed. Your `y` writes it; the tests run again, and what still fails is
   the next task.
 
+**A model bigger than this machine.** `--layered MODEL --layers DIR
+--layered-python PY` asks, in place of a server, a model run a layer at a
+time from disk by Willow's layered add-on (AirLLM), in PY, the Python that
+has AirLLM; `layered.py split` cuts the model once into DIR. A 15 GB
+Qwen2.5-Coder 7B at full precision answered a one-function fix in at most
+2.7 GB of memory on 4 CPU threads, at about a token every ten seconds. It
+answers greedily, so it is asked once a task, not three times.
+
 On a bug spread over two files (a wrong unit in one, a wrong key in the file
 that uses it), a 7B coder fixed both, one task each, in about two minutes on
 four CPU cores, where the same model as an agent in `rat code` didn't. Until
