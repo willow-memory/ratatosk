@@ -34,6 +34,7 @@ class Server:
 
     def __init__(self, offered=("gemma3:4b", "qwen3:8b")):
         self.reply, self.sent, self.fail = "Lard, not butter [1].", [], {}
+        self.n_ctx = 4096  # the window llama.cpp's /props says
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -48,7 +49,7 @@ class Server:
                     doc = {"data": [{"id": m} for m in offered]}
                     return self.send(200, json.dumps(doc).encode())
                 if self.path == "/props":
-                    doc = {"default_generation_settings": {"n_ctx": 4096}}
+                    doc = {"default_generation_settings": {"n_ctx": server.n_ctx}}
                     return self.send(200, json.dumps(doc).encode())
                 self.send(404, b"")
 

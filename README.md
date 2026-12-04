@@ -64,6 +64,14 @@ overloaded, rate limited, too small for the request, timed out or gone
 steps to the next. `servers` and `suggest` are Willow's local-model, and
 `window` is its model-window.
 
+Before a model is sent anything, the chat is weighed against the window
+that model runs with, as its own server says it, with room kept for the
+answer. A model too small for it is stepped past unasked; when no model
+named can hold it, nothing is sent, and you are told why. The chat is
+refused whole, never cut. `--ctx N` says the window when a server won't
+(llama-cpp-python's doesn't); without it, such a server is asked without
+weighing, and rat says so.
+
 A model can also run inside rat itself, with no server: add its weights
 file once, and Willow's weights-card keeps its card beside the box (its
 SHA-256, size, architecture and licence):
