@@ -229,7 +229,7 @@ one of the same shape (`minutes * 6` where the test wanted `* 60`).
 
     python plant.py make --lib LIB --to DIR --python PY [--each N]
     python plant.py run --plants DIR --url URL --model NAME --python PY [--model-only]
-        [--part K/N [--past RESULTS.json ...]]
+        [--part K/N [--left] [--past RESULTS.json ...]]
     python plant.py sum --plants DIR --model NAME [--model-only]
 
 `plant.py` measures `rat fix` on bugs no one has seen, in code people
@@ -244,7 +244,8 @@ in rat.
 A run of every plant takes hours. `--part K/N` runs one of N parts, so each
 ends before a limit on how long a job may run; Willow's test-shards cuts
 them by how long each plant took in an earlier run's results, so the parts
-end about together, and `sum` adds the parts' results up.
+end about together, and `sum` adds the parts' results up. A part that ran
+long is no loss: `--left` cuts only the plants no part has run yet.
 
 Two steps of `rat fix` came from it: when no try fixes the function a
 failure lands in, the next one up the trail, its caller, is the next task

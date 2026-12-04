@@ -3,7 +3,7 @@ fix` to find blind. Python 3.9+, standard library only.
 
     python plant.py make --lib LIB --to DIR --python PY [--modules A,B] [--each N] [--seed S]
     python plant.py run  --plants DIR --url URL --model NAME --python PY [--runs N] [--model-only]
-                         [--part K/N [--past RESULTS.json ...]]
+                         [--part K/N [--left] [--past RESULTS.json ...]]
     python plant.py sum  --plants DIR --model NAME [--model-only]
 
 `make` takes modules of a Python standard library, LIB (an extracted
@@ -31,6 +31,9 @@ of an earlier run (their average, when more than one names it), longest
 first, each to the part with the least so far, so the parts end about
 together. A plant no earlier run has counts as the median of the others; with
 no RESULTS each counts the same. Every plant is in exactly one part.
+With `--left`, only the plants no part of this run has a result for yet are
+cut, into N parts of their own: a run whose parts were too long goes on in
+smaller ones, and `sum` adds those up with the rest.
 """
 
 from __future__ import annotations
@@ -268,7 +271,11 @@ def run(o: dict) -> int:
             print(f"refused: can't read the earlier results ({e.__class__.__name__})",
                   file=sys.stderr)  # fmt: skip
             return 2
-        mine = set(parts([p["id"] for p in ps], past, n)[k - 1])
+        if "--left" in o:
+            ran = done(d, name)
+            ps = [p for p in ps if p["id"] not in ran]
+            name += f"-left{len(ps)}"
+        mine = set(parts([p["id"] for p in ps], past, n)[k - 1]) if ps else set()
         ps = [p for p in ps if p["id"] in mine]
         known = [past[p["id"]] for p in ps if p["id"] in past]
         print(f"part {k}/{n}: {len(ps)} plants"
@@ -329,18 +336,24 @@ def run(o: dict) -> int:
     return 0
 
 
-def total(o: dict) -> int:
-    """The parts of one run, added up into DIR/results-MODEL.json."""
-    d, name = Path(o["--plants"]), results_name(o)
-    ids = [p["id"] for p in json.loads((d / "plants.json").read_text(encoding="utf-8"))]
+def done(d: Path, name: str) -> dict[str, dict]:
+    """{plant id: its result} from every part of the run NAME in DIR."""
     got: dict[str, dict] = {}
-    for f in sorted(d.glob(f"results-{name}-part-*-of-*.json")):
+    for f in sorted(d.glob(f"results-{name}-*part-*-of-*.json")):
         if not re.fullmatch(
-            re.escape(name) + r"-part-\d+-of-\d+", f.stem[len("results-") :]
+            re.escape(name) + r"(-left\d+)?-part-\d+-of-\d+", f.stem[len("results-") :]
         ):
             continue
         for r in json.loads(f.read_text(encoding="utf-8")):
             got[r["id"]] = r
+    return got
+
+
+def total(o: dict) -> int:
+    """The parts of one run, added up into DIR/results-MODEL.json."""
+    d, name = Path(o["--plants"]), results_name(o)
+    ids = [p["id"] for p in json.loads((d / "plants.json").read_text(encoding="utf-8"))]
+    got = done(d, name)
     results = [got[i] for i in ids if i in got]
     missing = [i for i in ids if i not in got]
     (d / f"results-{name}.json").write_text(
@@ -367,7 +380,12 @@ def main(argv: list[str]) -> int:
     need, may = verbs[argv[0]]
     o, it = {}, iter(argv[1:])
     for a in it:
-        if a == "--model-only" and argv[0] in ("run", "sum"):
+        if (
+            a == "--model-only"
+            and argv[0] in ("run", "sum")
+            or a == "--left"
+            and argv[0] == "run"
+        ):
             o[a] = True
         elif a == "--past" and argv[0] == "run":
             o.setdefault(a, []).append(next(it, ""))
@@ -377,7 +395,9 @@ def main(argv: list[str]) -> int:
             print(__doc__.split("\n\n")[1], file=sys.stderr)
             return 2
     bad = (
-        "--part" in o
+        "--left" in o
+        and "--part" not in o
+        or "--part" in o
         and not part_of(o["--part"])
         or "--past" in o
         and ("--part" not in o or "" in o["--past"])

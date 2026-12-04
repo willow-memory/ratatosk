@@ -130,3 +130,26 @@ def test_a_part_or_past_that_isnt_one_is_refused(capsys):
     for extra in (["--part", "0/2"], ["--part", "3/2"], ["--past", "r.json"],
                   ["--part", "1/2", "--past", ""]):  # fmt: skip
         assert plant.main(base + extra) == 2
+
+
+def test_what_is_left_goes_on_in_parts_of_its_own(tmp_path, capsys):
+    import json
+
+    (tmp_path / "plants.json").write_text(json.dumps([{"id": i} for i in "abc"]))
+    row = {"fixed": True, "restored": True, "model_calls": 1}
+    (tmp_path / "results-m-part-1-of-3.json").write_text(
+        json.dumps([{**row, "id": "a"}])
+    )
+    (tmp_path / "results-m-left2-part-1-of-2.json").write_text(
+        json.dumps([{**row, "id": "b"}])
+    )
+    (tmp_path / "results-m-model-only-part-1-of-1.json").write_text(
+        json.dumps([{**row, "id": "c"}]))  # fmt: skip
+    assert sorted(plant.done(tmp_path, "m")) == ["a", "b"]
+    # c is all that's left: one part of it, and a second part with nothing
+    run = ["run", "--plants", str(tmp_path), "--url", "u", "--model", "m", "--python", "p",
+           "--left"]  # fmt: skip
+    assert plant.main(run + ["--part", "2/2"]) == 0
+    assert "part 2/2: 0 plants" in capsys.readouterr().out
+    assert json.loads((tmp_path / "results-m-left1-part-2-of-2.json").read_text()) == []
+    assert plant.main(run) == 2  # --left is of parts only
