@@ -64,9 +64,29 @@ overloaded, rate limited, too small for the request, timed out or gone
 steps to the next. `servers` and `suggest` are Willow's local-model, and
 `window` is its model-window.
 
+A model can also run inside rat itself, with no server: add its weights
+file once, and Willow's weights-card keeps its card beside the box (its
+SHA-256, size, architecture and licence):
+
+    python runtime.py model add --box ~/rat-box --weights ~/models/qwen2.5-1.5b.gguf
+    RAT_PYTHON=~/llama/bin/python python runtime.py suggest --box ~/rat-box \
+        --weights ~/models/qwen2.5-1.5b.gguf --model gemma3:4b "what goes in biscochitos"
+
+That is the first tier: the file is held to its card (Willow's weights-pin)
+before it loads, and a file that changed since is never loaded. It runs in
+Willow's in-process, in the Python `RAT_PYTHON` names, which needs
+llama-cpp-python. When it has nothing to propose, the server tier is asked.
+There is no cloud tier.
+
+Models this small answer, but rarely write the `[1]` that cites a passage,
+so their answers are printed and proposed to no one: Qwen2.5 0.5B and
+SmolLM2 135M, run here, never did. A larger model, or one tuned to cite,
+turns them into suggestions.
+
 ## Check a change
 
     python check.py
 
 The pin, ruff, and the tests. A test that needs a real model runs when
-`RAT_MODEL_URL` and `RAT_MODEL` name one, and says it skipped when not.
+`RAT_MODEL_URL` and `RAT_MODEL` name a server's, or `RAT_PYTHON` (with
+llama-cpp-python) and `RAT_WEIGHTS` a GGUF file, and says it skipped when not.

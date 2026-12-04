@@ -205,4 +205,5 @@ def test_the_pin_rat_carries_holds():
     assert willow_pin.problems(root) == []
     assert willow_pin.load()["add_ons"] == [
         "batch-ask", "index-cache", "indexed-bite", "local-model", "model-window",
-        "openai-compatible", "privacy", "starter-words"]  # fmt: skip
+        "openai-compatible", "privacy", "starter-words", "weights-card", "weights-pin"]  # fmt: skip
+    assert willow_pin.load()["deps"] == ["in-process"]

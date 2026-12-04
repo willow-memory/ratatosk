@@ -115,3 +115,21 @@ def claims(box: Path) -> list[str]:
     ]
     return [json.loads((box / "proposals" / f"{s[9:]}.json").read_text())["claim"]
             for s in subjects]  # fmt: skip
+
+
+def gguf(at: Path, name: str = "tiny") -> Path:
+    """A GGUF file's header and nothing more (version 3, no tensors, the
+    architecture and name): what weights-card reads, never a model that
+    loads."""
+    import struct
+
+    def text(s: str) -> bytes:
+        b = s.encode()
+        return struct.pack("<Q", len(b)) + b
+
+    kv = [("general.architecture", "llama"), ("general.name", name)]
+    body = b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv))
+    for k, v in kv:
+        body += text(k) + struct.pack("<I", 8) + text(v)
+    at.write_bytes(body)
+    return at

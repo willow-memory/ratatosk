@@ -10,9 +10,13 @@
     "model-window",
     "openai-compatible",
     "privacy",
-    "starter-words"
+    "starter-words",
+    "weights-card",
+    "weights-pin"
   ],
-  "deps": [],
+  "deps": [
+    "in-process"
+  ],
   "files": {
     "kernel.py": "340bd0456ac2d9e76fec4f9a52d1968f0a2876a676b2f95cc4dea4a5344826db",
     "adapters/stdlib/local-model/LICENSE-ratatosk": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
@@ -35,6 +39,14 @@
     "adapters/stdlib/indexed-bite/README.md": "fdcc5f393938c1fa84faec99b30667885bbe3e011a420777806e06d741aaf840",
     "adapters/stdlib/indexed-bite/indexed_bite.py": "d4efa9d0c4621de0b806cabbf656add3aee47c4bde571bb82e3bc57d6b11dfd9",
     "adapters/stdlib/privacy/README.md": "23043c97f3c77c6d4ab826728e8c56c4b5b5d4bb59ce6ef9f139791ed6e2ee1d",
-    "adapters/stdlib/privacy/privacy.py": "68302b92de1ef538c34c1b6d59b25df05262cc11ffa92a8c33e48575c70dd89b"
+    "adapters/stdlib/privacy/privacy.py": "68302b92de1ef538c34c1b6d59b25df05262cc11ffa92a8c33e48575c70dd89b",
+    "adapters/stdlib/weights-card/README.md": "166fa2e0f05fd371b17e95dc8d698451c447e759cff9251c92ba096cfafe8397",
+    "adapters/stdlib/weights-card/weights_card.py": "e1aace58d6f507f722816ab865be72f2c12e5a0700d230c0a333391cc00b5054",
+    "adapters/stdlib/weights-pin/README.md": "8e77f457e6fd5b3788e2a154bb6c910ee5b744f60307ea9bbffe5501ed618a00",
+    "adapters/stdlib/weights-pin/weights_pin.py": "c811a5f1140fd23069903f9ca9b52c52c05884f82d32a6681263ea83a7f0c56e",
+    "adapters/deps/in-process/README.md": "aa6ff340c91f56be882088ebbdd7418a879407c8bb16bd7bf4781230f27ddbac",
+    "adapters/deps/in-process/in_process.py": "d66894b80b31dc2b59a1c2cb4feadf711540c0c93d12963e30fd20ef8049f7b8",
+    "adapters/deps/in-process/requirements-floor.txt": "250e905d91f5c349f112fcdae79dc8ad2096abc3fa53e4de6e904592bf885d08",
+    "adapters/deps/in-process/requirements.txt": "8cb04c31c192920d8018c570e474c48feadc4ffb1876c0a20f2cc66b893e870a"
   }
 }

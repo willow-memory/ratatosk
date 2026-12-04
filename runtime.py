@@ -6,8 +6,11 @@
     python runtime.py servers [--url URL ...]
     python runtime.py window --url URL --model NAME [--ctx N]
     python runtime.py ask --box BOX QUESTION
-    python runtime.py suggest --box BOX [--url URL ...] [--model NAME ...]
-                              [--reasoning none|low|medium|high] QUESTION
+    python runtime.py suggest --box BOX [--weights FILE] [--url URL ...] [--model NAME ...]
+                              [--reasoning none|low|medium|high] [--system FILE]
+                              QUESTION
+    python runtime.py model add --box BOX --weights FILE
+    python runtime.py models --box BOX
 
 Every verb runs Willow's own command line, from a copy of the commit
 willow.pin.json pins (willow_pin.default_root), never a checkout as it
@@ -34,9 +37,17 @@ ask      the passages your box holds for the question, with no model: the
          goes through Willow's privacy: personal numbers and keys withheld,
          and counted.
 suggest  a model on this machine suggests an answer from only the passages
-         the kernel served; the suggestion waits on your seal. `--model`
-         more than once is a ladder (Willow's local-model). What prints goes
-         through privacy too.
+         the kernel served; the suggestion waits on your seal. Two tiers, in
+         turn: with `--weights`, the model loaded inside this program
+         (Willow's in-process, in RAT_PYTHON's Python when llama-cpp-python
+         is there), and only after weights-pin finds the file is the one its
+         card describes; then a model server on this machine, `--model` more
+         than once a ladder (Willow's local-model). A tier that has nothing
+         to propose (42) passes to the next. What prints goes through
+         privacy too.
+model    `add` keeps a weights file's card beside the box (Willow's
+         weights-card: its SHA-256, size, architecture, licence): the one
+         way a file comes to run in this program. `models` lists them.
 
 Nothing is sent off this machine: every URL is refused unless it is this
 machine's, by the add-on that would send to it. Nothing here seals, and
@@ -79,8 +90,11 @@ LAUNCH = (
 VERBS = {
     "servers": ("adapters/stdlib/local-model/local_model.py", "servers"),
     "window": ("adapters/stdlib/model-window/model_window.py", "window"),
-    "suggest": ("adapters/stdlib/local-model/local_model.py", "ask"),
 }
+LOCAL_MODEL = "adapters/stdlib/local-model/local_model.py"
+WEIGHTS_CARD = "adapters/stdlib/weights-card/weights_card.py"
+WEIGHTS_PIN = "adapters/stdlib/weights-pin/weights_pin.py"
+IN_PROCESS = "adapters/deps/in-process/in_process.py"
 INDEX_CACHE = "adapters/stdlib/index-cache/index_cache.py"
 INDEXED_BITE = "adapters/stdlib/indexed-bite/indexed_bite.py"
 PRIVACY = "adapters/stdlib/privacy/privacy.py"
@@ -88,14 +102,14 @@ PIN_FAILED = 1
 
 
 def willow(
-    script: str, *args, root: Path | None = None, **run
+    script: str, *args, root: Path | None = None, python: str = "", **run
 ) -> subprocess.CompletedProcess:
     """SCRIPT of the pinned Willow (ROOT, once checked), run with ARGS by
     this Python. Raises ValueError, naming each file, when the pin doesn't
     hold."""
     root = pinned_root() if root is None else root
     return subprocess.run(
-        [sys.executable, "-c", LAUNCH, str(root / script), *map(str, args)],
+        [python or sys.executable, "-c", LAUNCH, str(root / script), *map(str, args)],
         stdin=subprocess.DEVNULL,
         capture_output=True, text=True, encoding="utf-8", check=False, **run,
     )  # fmt: skip
@@ -327,17 +341,115 @@ def ask(argv: list[str]) -> int:
     return code
 
 
-def main(argv: list[str]) -> int:
-    if argv == ["check"]:
-        return willow_pin.main(["check"])
-    if argv[:1] == ["start"]:
-        return start(argv[1:])
-    if argv[:1] == ["ask"]:
-        return ask(argv[1:])
-    if not argv or argv[0] not in VERBS:
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
-        return REFUSED
-    script, verb = VERBS[argv[0]]
+def models_of(box: Path) -> Path:
+    return beside(box) / "models"
+
+
+def card_of(box: Path, weights: Path) -> Path:
+    """A weights file's card: one per file name, kept beside the box."""
+    return models_of(box) / f"{weights.name}.md"
+
+
+def model(argv: list[str]) -> int:
+    o = options(argv[1:], {"--box", "--weights"}) if argv[:1] == ["add"] else None
+    if o is None or set(o) != {"--box", "--weights"}:
+        return refuse("model add --box BOX --weights FILE")
+    box, weights = Path(o["--box"]).resolve(), Path(o["--weights"]).resolve()
+    if not (box / "kernel.json").is_file():
+        return refuse(f"{box} is not a box: start makes one")
+    if not weights.is_file():
+        return refuse(f"{weights} is not a file")
+    card = card_of(box, weights)
+    if card.exists():
+        return refuse(f"{weights.name} has a card already ({card}); a file of that name "
+                      "is added once")  # fmt: skip
+    try:
+        root = pinned_root()
+    except ValueError as e:
+        return refuse(f"the Willow pin doesn't hold, so nothing was added: {e}")
+    card.parent.mkdir(exist_ok=True)
+    got = willow(WEIGHTS_CARD, "--from", weights, "--to", card, root=root)
+    sys.stdout.write(got.stdout)
+    sys.stderr.write(got.stderr)
+    return got.returncode
+
+
+def models(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[0] != "--box":
+        return refuse("models --box BOX")
+    at = models_of(Path(argv[1]).resolve())
+    cards = sorted(at.glob("*.md")) if at.is_dir() else []
+    for c in cards:
+        head = dict(
+            line.split(": ", 1)
+            for line in c.read_text(encoding="utf-8").split("-->", 1)[0].splitlines()
+            if ": " in line
+        )
+        print(f"{head.get('file', c.stem)}  sha256={head.get('sha256', '?')[:12]}…  "
+              f"{head.get('bytes', '?')} bytes  {head.get('licence', 'licence unknown')}")  # fmt: skip
+    if not cards:
+        print("no model added: model add --box BOX --weights FILE")
+    return ALIVE if cards else ESCALATE
+
+
+def tier(root: Path, name: str, got: subprocess.CompletedProcess) -> int:
+    """Say what a tier said, through privacy; its exit code."""
+    out, err = scrubbed(root, got.stdout, got.stderr)
+    print(f"## {name}")
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    return got.returncode
+
+
+def suggest(argv: list[str]) -> int:
+    """The tiers, in turn: in this program on pinned weights, then a server."""
+    if "--weights" not in argv:
+        return passed("suggest", LOCAL_MODEL, "ask", argv)
+    at = argv.index("--weights")
+    if at + 1 >= len(argv):
+        return refuse("suggest --weights FILE")
+    weights = Path(argv[at + 1]).resolve()
+    rest = argv[:at] + argv[at + 2 :]
+    box = (
+        Path(rest[rest.index("--box") + 1]).resolve() if "--box" in rest[:-1] else None
+    )
+    if box is None or not (box / "kernel.json").is_file():
+        return refuse("suggest --box BOX: a box start made")
+    try:
+        root = pinned_root()
+    except ValueError as e:
+        return refuse(f"the Willow pin doesn't hold, so nothing ran: {e}")
+    card = card_of(box, weights)
+    if not weights.is_file():
+        return refuse(f"{weights} is not a file")
+    if not card.is_file():
+        return refuse(f"{weights.name} isn't a model added to this box: "
+                      f"model add --box {box} --weights {weights}")  # fmt: skip
+    held = willow(WEIGHTS_PIN, "--card", card, "--from", weights, root=root)
+    if held.returncode != ALIVE:
+        sys.stdout.write(held.stdout)
+        return refuse(f"{weights.name} isn't the file its card describes, so it "
+                      "wasn't loaded")  # fmt: skip
+    # in-process takes the box, the voice and the question; the ladder's
+    # own options are the server tier's
+    mine, server = [], []
+    it = iter(rest[:-1])
+    for a in it:
+        v = next(it, "")
+        server += [a, v]
+        if a in ("--box", "--system", "--now"):
+            mine += [a, v]
+    got = willow(IN_PROCESS, "ask", *mine, "--model", weights, rest[-1], root=root,
+                 python=os.environ.get("RAT_PYTHON", ""))  # fmt: skip
+    code = tier(root, "in this program", got)
+    if code != ESCALATE:
+        return code
+    got = willow(LOCAL_MODEL, "ask", *server, rest[-1], root=root)
+    return tier(root, "a model server on this machine", got)
+
+
+def passed(verb: str, script: str, theirs: str, argv: list[str]) -> int:
+    """VERB run as SCRIPT's THEIRS, whole, what it prints through privacy."""
     try:
         root = pinned_root()
     except ValueError as e:
@@ -346,11 +458,31 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return PIN_FAILED
-    got = willow(script, verb, *argv[1:], root=root)
+    got = willow(script, theirs, *argv, root=root)
     out, err = scrubbed(root, got.stdout, got.stderr)
     sys.stdout.write(out)
-    sys.stderr.write(err.replace(Path(script).name, f"runtime.py {argv[0]}"))
+    sys.stderr.write(err.replace(Path(script).name, f"runtime.py {verb}"))
     return got.returncode
+
+
+def main(argv: list[str]) -> int:
+    if argv == ["check"]:
+        return willow_pin.main(["check"])
+    if argv[:1] == ["start"]:
+        return start(argv[1:])
+    if argv[:1] == ["ask"]:
+        return ask(argv[1:])
+    if argv[:1] == ["suggest"]:
+        return suggest(argv[1:])
+    if argv[:1] == ["model"]:
+        return model(argv[1:])
+    if argv[:1] == ["models"]:
+        return models(argv[1:])
+    if not argv or argv[0] not in VERBS:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return REFUSED
+    script, verb = VERBS[argv[0]]
+    return passed(argv[0], script, verb, argv[1:])
 
 
 if __name__ == "__main__":
