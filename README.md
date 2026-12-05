@@ -194,8 +194,8 @@ the function, fixed. The rest is code:
   fixes human-written fixes in popular Python projects made most often
   (`True` to `False`, an off-by-one, `/` to `//`, `if not`), counted from
   PySStuBs (CC BY 4.0). One you allow is kept. Twelve are tried, each
-  shape's first place before any shape's second, the place nearest the
-  failing line first.
+  shape's first place before any shape's second; of a shape's places, those
+  in the conditions that lead to the failing line first, then the nearest.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
   same file can still fail. Of the fixes that pass at a step, the one that
