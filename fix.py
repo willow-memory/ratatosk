@@ -87,6 +87,8 @@ UP = 2  # how far up the trail a task goes when no try fixes where it lands
 #: model is asked of the first few: a bad value set in one function (a
 #: constructor) can fail in many others, and rank below them
 SWEEP = 8
+#: hook-checks' words when no test file imports the one it was given
+NO_TEST = "no test file imports it"
 #: hook-checks' words when the tests never ended
 HUNG = "ran past"
 #: how long a test may run before its stack is shown, when the tests hang
@@ -450,6 +452,21 @@ class Fix:
         )
         return got.returncode == 0, got.stdout.strip()
 
+    def judged(self, rel: str) -> tuple[bool, str]:
+        """hook-checks on REL; and when no test file imports REL itself (one
+        reached only through another module), the tests the run was asked
+        for, which reach it that way: never a pass for want of a test."""
+        ok, words = self.checks(rel)
+        if not ok or NO_TEST not in words:
+            return ok, words
+        said, ok = [words], True
+        for test in self.tests:
+            good, w = self.checks(test)
+            if not good:
+                ok = False
+                said.append(w)
+        return ok, "\n".join(said)
+
     def failing(self) -> tuple[int, str]:
         """(how many tests fail, what failed) over the tests asked for. A
         run that failed naming no test (one that never ended) counts as one,
@@ -526,7 +543,7 @@ class Fix:
         before = t.p.read_text(encoding="utf-8")
         try:
             t.p.write_text(t.put(code), encoding="utf-8")
-            ok, words = self.checks(t.rel)
+            ok, words = self.judged(t.rel)
         finally:
             t.p.write_text(before, encoding="utf-8")
         if ok or "doesn't compile" in words:
@@ -557,7 +574,7 @@ class Fix:
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
         self.unfixed = False  # set when no try passed, not when you said no
-        self.base = failed_ids(self.checks(t.rel)[1])  # what fails before any try
+        self.base = failed_ids(self.judged(t.rel)[1])  # what fails before any try
         # the fixes no model is needed for, unless the sweep tried them here
         code_only = not self.model_only and (t.p, t.name) not in self.swept
         found = self.book(t) if code_only else []

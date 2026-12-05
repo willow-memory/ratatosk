@@ -368,7 +368,12 @@ def test_when_code_s_fix_fails_the_model_is_asked(bug, server):
     server.replies = [CLIENT_FIXED] * 3
     got = fix(bug, server, "n", tests=["tests/test_client.py"])
     assert "code   'retry' to 'retries': fails" in got.stdout, got.stdout
-    assert len(server.sent) == 3
+    # config.py is imported by no test, only through client.py: a change to it
+    # is judged by the tests asked for, so None to False there fails, where it
+    # once passed for want of a test; then the suspects' own runs
+    assert "shape  None to False (64 human fixes): passes" not in got.stdout
+    assert "task   load in src/config.py:4" in got.stdout
+    assert len(server.sent) == 9, got.stdout
 
 
 def test_more_than_one_near_name_is_left_to_the_model():
