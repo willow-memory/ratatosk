@@ -1,0 +1,42 @@
+[
+ {
+  "id": "fractions-2",
+  "fix": "0 to 1",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "starter shape",
+  "model_calls": 0,
+  "seconds": 14.6
+ },
+ {
+  "id": "getopt-3",
+  "fix": "None to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 289.7
+ },
+ {
+  "id": "graphlib-3",
+  "fix": "and to or",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "starter shape",
+  "model_calls": 3,
+  "seconds": 169.6
+ },
+ {
+  "id": "sched-1",
+  "fix": "None to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "starter shape",
+  "model_calls": 0,
+  "seconds": 605.5
+ }
+]

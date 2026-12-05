@@ -1,0 +1,7 @@
+part 1/2: 5 plants, 1427s last time for 5 of them
+base64-2      True to None    fixed     otherwise by starter shape 3 model calls    125s
+base64-3      - 1 to 0        fixed     otherwise by starter shape 0 model calls     12s
+colorsys-3    if not to if    fixed     as it was by starter shape 3 model calls     68s
+quopri-2      0 to - 1        NOT fixed           by none          12 model calls    603s
+quopri-3      0 to 1          NOT fixed           by none          0 model calls    120s
+3 of 5 fixed, 1 as they were; 18 model calls
