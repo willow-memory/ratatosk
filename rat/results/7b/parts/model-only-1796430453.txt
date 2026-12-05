@@ -1,0 +1,7 @@
+part 1/4: 5 plants, 2480s last time for 5 of them
+base64-2      True to None    fixed     as it was by model         6 model calls    435s
+base64-3      - 1 to 0        fixed     as it was by model         3 model calls    647s
+calendar-3    - to +          NOT fixed           by none          9 model calls    469s
+colorsys-3    if not to if    fixed     otherwise by model         6 model calls    321s
+netrc-3       0 to 1          NOT fixed           by none          9 model calls   1155s
+3 of 5 fixed, 2 as they were; 33 model calls
