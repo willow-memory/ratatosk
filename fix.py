@@ -83,6 +83,16 @@ ASK = "Reply with the whole function, fixed, in one ```python block, and nothing
 #: the most tasks one fix runs
 TASKS = 10
 UP = 2  # how far up the trail a task goes when no try fixes where it lands
+#: how many suspects the fixes no model is needed for are tried on, before a
+#: model is asked of the first few: a bad value set in one function (a
+#: constructor) can fail in many others, and rank below them
+SWEEP = 8
+#: hook-checks' words when the tests never ended
+HUNG = "ran past"
+#: how long a test may run before its stack is shown, when the tests hang
+STUCK = 20
+#: a stack faulthandler prints: `  File "PATH", line N in NAME`
+DUMPED = re.compile(r'^\s+File "([^"]+\.py)", line (\d+) in (\w+)$')
 SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
 FRAME = re.compile(r"^([\w./-]+\.py):(\d+): in (\w+)$")
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
@@ -200,6 +210,7 @@ class Target:
         self.test = test  # the failing test this task came from
         self.up: list[Target] = []  # the functions above it in the trail, nearest first
         self.why = ""  # why it is next, when it is in another target's up
+        self.rest: list[Target] = []  # suspects below its up, for the sweep
         self.first, self.last = span(fn)
 
     @property
@@ -430,6 +441,7 @@ class Fix:
             (s.model, lambda text, run: post(s.url, s.model, text, run), runs)
         ]
         self.base: set[str] = set()
+        self.swept: set = set()  # (file, function) the sweep tried
 
     def checks(self, rel: str) -> tuple[bool, str]:
         py = ["--python", self.s.python] if self.s.python else []
@@ -439,16 +451,55 @@ class Fix:
         return got.returncode == 0, got.stdout.strip()
 
     def failing(self) -> tuple[int, str]:
-        """(how many tests fail, what failed) over the tests asked for."""
+        """(how many tests fail, what failed) over the tests asked for. A
+        run that failed naming no test (one that never ended) counts as one,
+        with the stack it was stuck in."""
         said, n = [], 0
         for rel in self.tests:
             ok, words = self.checks(rel)
             if not ok:
-                said.append(words)
-                n += sum(
+                k = sum(
                     1 for s in words.splitlines() if s.startswith(("FAILED ", "ERROR "))
                 )
+                if not k and HUNG in words:
+                    words += "\n" + self.stuck(rel)
+                said.append(words)
+                n += max(k, 1)
         return n, "\n".join(said)
+
+    def stuck(self, rel: str) -> str:
+        """Where the tests in REL are stuck, as a failure in hook-checks'
+        words: pytest's faulthandler prints every thread's stack once a test
+        has run STUCK seconds, and the run is stopped soon after."""
+        import subprocess
+
+        cmd = [self.s.python or sys.executable, "-m", "pytest", "-q", "-x",
+               "-p", "no:cacheprovider", "-o", f"faulthandler_timeout={STUCK}", rel]  # fmt: skip
+        try:
+            got = subprocess.run(cmd, cwd=self.s.repo, capture_output=True, text=True,
+                                 timeout=STUCK + 10, check=False)  # fmt: skip
+            out = got.stdout + got.stderr
+        except subprocess.TimeoutExpired as e:
+            out = "".join(
+                x.decode("utf-8", "replace") if isinstance(x, bytes) else x or ""
+                for x in (e.stdout, e.stderr)
+            )
+        frames = []
+        for line in out.splitlines():
+            m = DUMPED.match(line)
+            if m:
+                p = tools.inside(self.s.repo, m.group(1))
+                if p is not None:
+                    frames.append(
+                        f"{p.relative_to(self.s.repo).as_posix()}:{m.group(2)}: in {m.group(3)}"
+                    )
+            elif frames and not line.strip():
+                break  # the first thread's stack: the one running the test
+        if not frames:
+            return ""
+        frames.reverse()  # faulthandler: most recent first; pytest: last
+        return "\n".join([f"_____ {rel} _____", *frames,
+                          f"E   Stuck: the test ran past {STUCK} seconds here"])  # fmt: skip
 
     def tried(self, t: Target, run: int, ask) -> tuple[str, bool, str, int]:
         """(the code it gave, whether its tests pass, what they said, how
@@ -507,12 +558,14 @@ class Fix:
         say(f"  task   {t.name} in {t.rel}:{t.first}")
         self.unfixed = False  # set when no try passed, not when you said no
         self.base = failed_ids(self.checks(t.rel)[1])  # what fails before any try
-        found = [] if self.model_only else self.book(t)
+        # the fixes no model is needed for, unless the sweep tried them here
+        code_only = not self.model_only and (t.p, t.name) not in self.swept
+        found = self.book(t) if code_only else []
         kept = [(f"book   {lb}", c) for lb, c, starter in found if not starter]
         own = [
             (f"code   '{o}' to '{n}'", c)
             for o, n, c in renamed(t.failure, t.source(), uses(t))
-            if not self.model_only
+            if code_only
         ]
         shapes = [(f"shape  {lb}", c) for lb, c, starter in found if starter]
         got: list[
@@ -622,7 +675,31 @@ class Fix:
             self.s.say(f"         {g['score']:.2f}  {g['at']}  ({g['failed']} failing "
                        f"ran it, {g['passed']} passing)")  # fmt: skip
         out[0].up = out[1 : UP + 1]
+        out[0].rest = out[UP + 1 : SWEEP]
         return out[:1]
+
+    def sweep(self, t: Target) -> bool:
+        """The fixes no model is needed for (the book, code's own, the
+        starter shapes), on T, its up and the suspects below them, before a
+        model is asked of any: they cost seconds, not a model's runs."""
+        if self.model_only:
+            return False
+        ts = [t, *t.up, *t.rest]
+        self.s.say(
+            f"  sweep  the fixes no model is needed for, on {len(ts)} suspects first"
+        )
+        rungs, self.rungs = self.rungs, []
+        try:
+            for u in ts:
+                if (u.p, u.name) in self.swept:
+                    continue
+                fixed = self.one(u)
+                self.swept.add((u.p, u.name))
+                if fixed:
+                    return True
+        finally:
+            self.rungs = rungs
+        return False
 
     def book(self, t: Target) -> list[tuple[str, str, bool]]:
         """(what it is, function, whether a starter shape) of each fix
@@ -700,13 +777,13 @@ class Fix:
             if not ts:
                 say("  what fails lands in no function of the repository's own code")
                 return 42
-            fixed = self.walk(ts[0], done)
+            fixed = (not placed and self.sweep(ts[0])) or self.walk(ts[0], done)
             if not fixed and self.unfixed and placed:
                 # the trail pointed past the bug: the tests that ran each
                 # function say where else to look
                 more = self.suspected(said, done, "no try fixed what it points at")
                 if more:
-                    fixed = self.walk(more[0], done)
+                    fixed = self.sweep(more[0]) or self.walk(more[0], done)
             if not fixed:
                 return 42
             n, said = self.failing()
