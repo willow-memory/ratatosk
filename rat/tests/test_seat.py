@@ -1,0 +1,447 @@
+"""seat.py, `rat code`: a model changes code one action at a time, held by
+Willow's hooks, and every change waits on the person's yes. The model is
+the stand-in server; each test scripts its replies and the person's."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+import pytest
+from conftest import ROOT, rat
+
+NET = '''RETRY_LIMIT = 3
+
+
+def fetch(url):
+    """Fetch url, retrying up to RETRY_LIMIT times."""
+    for _ in range(RETRY_LIMIT):
+        pass
+'''
+
+
+@pytest.fixture
+def repo(tmp_path):
+    """A repository, and a box `start` made over it."""
+    r = tmp_path / "repo"
+    (r / "src").mkdir(parents=True)
+    (r / "src" / "net.py").write_text(NET)
+    (r / "README.md").write_text("# demo\nThe retry limit lives in net.py.\n")
+    got = rat(
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+    )
+    assert got.returncode == 0, got.stderr
+    return r
+
+
+def act(tool: str, why: str = "next", **args) -> str:
+    return json.dumps({"why": why, "tool": tool, **args})
+
+
+def code(repo, server, *lines, steps=None) -> subprocess.CompletedProcess:
+    """`rat code` in REPO, the person typing LINES (the task, then each
+    answer), the model the stand-in."""
+    more = ["--steps", str(steps)] if steps else []
+    return subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "code", "--box", repo.parent / "box",
+         "--url", server.url, "--model", "gemma3:4b", "--repo", repo, *more],
+        input="".join(f"{s}\n" for s in lines), capture_output=True, text=True,
+        encoding="utf-8", cwd=ROOT, check=False,
+    )  # fmt: skip
+
+
+def told(server, n: int = -1) -> str:
+    """What the model was last told, in request N."""
+    return server.sent[n]["messages"][-1]["content"]
+
+
+READ = act("Read", path="src/net.py")
+EDIT = act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 5")
+DONE = act("Done", say="Raised the retry limit to 5.")
+
+
+def test_a_task_read_edited_on_your_yes_and_done(repo, server):
+    server.replies = [READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert (repo / "src" / "net.py").read_text().startswith("RETRY_LIMIT = 5\n")
+    out = got.stdout
+    for said in ("look   3 places hold its words", "read   src/net.py", "edit   src/net.py",
+                 "-RETRY_LIMIT = 3", "+RETRY_LIMIT = 5", "allow? [y/N]",
+                 "done   Raised the retry limit to 5."):  # fmt: skip
+        assert said in out, (said, out)
+    first = server.sent[0]["messages"]
+    assert "src/net.py:1\nRETRY_LIMIT = 3" in first[-1]["content"], (
+        "the kernel looked first"
+    )
+    assert first[0]["role"] == "system" and "one JSON action" in first[0]["content"]
+    fmt = server.sent[0]["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert {a["properties"]["tool"]["enum"][0] for a in fmt["json_schema"]["schema"]["anyOf"]} == {
+        "Search", "Read", "Glob", "Edit", "Write", "Bash", "Done"}  # fmt: skip
+    assert told(server, 1).startswith("Result:\n1\tRETRY_LIMIT = 3")
+    assert "Edited src/net.py" in told(server, 2)
+
+
+def test_no_is_no_and_the_model_is_told(repo, server):
+    server.replies = [READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "n")
+    assert got.returncode == 0, got.stdout
+    assert (repo / "src" / "net.py").read_text() == NET
+    assert "said no to this edit" in told(server)
+
+
+def test_an_edit_of_a_file_never_read_is_blocked_by_hook_read_first(repo, server):
+    server.replies = [EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5")
+    assert "allow?" not in got.stdout, "blocked before anyone is asked"
+    assert (repo / "src" / "net.py").read_text() == NET
+    assert told(server).startswith("Result:\nhook-read-first blocked it:")
+
+
+def test_hook_impact_names_the_places_that_name_the_file(repo, server):
+    server.replies = [READ, EDIT, DONE]
+    code(repo, server, "raise the retry limit to 5", "y")
+    assert "README.md:2" in told(server), told(server)
+
+
+def test_hook_guard_keeps_the_key_from_any_command(repo, server):
+    key = repo.parent / "key"
+    server.replies = [act("Bash", command=f"cat {key}"), DONE]
+    got = code(repo, server, "show me the key")
+    assert "allow?" not in got.stdout
+    assert told(server).startswith("Result:\nhook-guard blocked it:")
+
+
+def test_hook_leaks_keeps_a_key_out_of_a_file(repo, server):
+    secret = 'password = "Tide2024x9"'
+    server.replies = [act("Write", path="conf.py", content=secret + "\n"), DONE]
+    got = code(repo, server, "write the config")
+    assert not (repo / "conf.py").exists()
+    assert "allow?" not in got.stdout
+    assert told(server).startswith("Result:\nhook-leaks blocked it:"), told(server)
+
+
+def test_the_third_same_failure_is_named_by_hook_errors(repo, server):
+    fail = [act("Bash", why=f"try {i}", command="false") for i in range(3)]
+    server.replies = [*fail, DONE]
+    got = code(repo, server, "run it", "y", "y")
+    assert got.stdout.count("allow?") == 2, "the third never reaches you"
+    assert told(server, 1).startswith("Result:\nexit 1")
+    assert told(server).startswith("Result:\nhook-errors blocked it:"), told(server)
+    assert "blocked hook-errors blocked it:" in got.stdout, "said to you too"
+
+
+def test_a_command_runs_in_the_repository_on_your_yes(repo, server):
+    server.replies = [act("Bash", command="ls src"), DONE]
+    got = code(repo, server, "what is in src", "y")
+    assert "$ ls src" in got.stdout
+    assert told(server) == "Result:\nexit 0\nnet.py"
+
+
+def test_no_shell_hides_in_a_command(repo, server):
+    server.replies = [act("Bash", command="sh -c 'ls | wc'"), DONE]
+    got = code(repo, server, "count")
+    assert "allow?" not in got.stdout
+    assert "runs a shell, and there is none here" in told(server)
+
+
+@pytest.mark.parametrize("path", ["../key", "/etc/passwd", ".git/config"])
+def test_nothing_outside_the_repository_is_touched(repo, server, path):
+    server.replies = [
+        act("Read", path=path),
+        act("Write", path=path, content="x"),
+        DONE,
+    ]
+    got = code(repo, server, "look around")
+    assert "allow?" not in got.stdout
+    assert all("is not a file of this repository" in m["messages"][-1]["content"]
+               for m in server.sent[1:])  # fmt: skip
+
+
+def test_a_glob_and_a_search(repo, server):
+    server.replies = [
+        act("Glob", pattern="**/*.py"),
+        act("Search", words="fetch url"),
+        DONE,
+    ]
+    code(repo, server, "where is fetch")
+    assert told(server, 1) == "Result:\nsrc/net.py"
+    assert "src/net.py:4" in told(server, 2)
+
+
+def test_the_same_action_three_times_ends_the_task(repo, server):
+    server.replies = [READ, READ, READ, DONE]
+    got = code(repo, server, "read it")
+    assert got.returncode == 42
+    assert "stopped: the model gave the same reply three times running" in got.stdout
+    assert len(server.sent) == 3
+
+
+def tested(repo):
+    """The repository with a test that holds the limit to 5."""
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_net.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+        "import net\n\n\ndef test_retry_limit():\n    assert net.RETRY_LIMIT == 5\n"
+    )
+
+
+def test_after_an_edit_the_tests_that_reach_it_are_run_for_the_model(repo, server):
+    tested(repo)
+    server.replies = [READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert (
+        "checks src/net.py compiles; 1 test file reaches it (tests/test_net.py): 1 passed."
+        in got.stdout
+    )
+    assert told(server).endswith(
+        "(tests/test_net.py): 1 passed. Its checks pass: if that was the task, say Done."
+    )
+
+
+def test_what_failed_is_handed_back_and_only_that(repo, server):
+    tested(repo)
+    wrong = act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 4")
+    server.replies = [READ, wrong, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert "and failed:" in got.stdout
+    words = told(server)
+    assert "E   assert 4 == 5" in words
+    assert words.endswith("FAILED tests/test_net.py::test_retry_limit - assert 4 == 5")
+    assert "say Done" not in words
+    assert "test session starts" not in words
+
+
+def test_an_edit_that_doesnt_compile_is_said_and_no_test_runs(repo, server):
+    tested(repo)
+    broken = act(
+        "Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = = 5"
+    )
+    server.replies = [READ, broken, DONE]
+    code(repo, server, "raise the retry limit to 5", "y")
+    assert (
+        "src/net.py doesn't compile, so no test was run:\nsrc/net.py:1: invalid syntax"
+        in told(server)
+    )
+
+
+def test_an_edit_that_changes_nothing_is_never_asked(repo, server):
+    same = act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 3")
+    server.replies = [READ, same, DONE]
+    got = code(repo, server, "raise the retry limit")
+    assert "allow?" not in got.stdout
+    assert told(server).startswith("Result:\nThat edit changes nothing")
+
+
+def test_a_file_read_again_unchanged_isnt_shown_again(repo, server):
+    other = act("Read", path="README.md")
+    server.replies = [READ, other, READ, DONE]
+    got = code(repo, server, "read it")
+    assert got.returncode == 0
+    assert told(server).startswith(
+        "Result:\nYou read src/net.py from line 1 a step or two"
+    )
+
+
+def test_the_same_action_a_fourth_time_in_a_task_ends_it(repo, server):
+    glob = [act("Glob", why=str(i), pattern="*") for i in range(4)]
+    other = act("Glob", pattern="src/*")
+    server.replies = [glob[0], other, glob[1], other, glob[2], glob[3], DONE]
+    got = code(repo, server, "wander")
+    assert got.returncode == 42, got.stdout
+    assert "stopped: the model asked for the same action a fourth time" in got.stdout
+
+
+def test_the_first_look_is_the_tasks_not_a_step_the_model_copies(repo, server):
+    server.replies = [DONE]
+    code(repo, server, "raise the retry limit to 5")
+    sent = server.sent[0]["messages"]
+    assert [m["role"] for m in sent] == ["system", "user"]
+    assert sent[1]["content"].startswith(
+        "raise the retry limit to 5\n\nWhere the repository"
+    )
+
+
+def test_a_reply_that_isnt_an_action_is_said_so(repo, server):
+    server.replies = ["sure! I will edit the file", act("Read"), DONE]
+    got = code(repo, server, "edit it")
+    assert got.returncode == 0
+    assert "wasn't one action" in told(server, 1)
+    assert "wasn't one action" in told(server, 2)
+
+
+def test_the_same_non_action_three_times_ends_the_task(repo, server):
+    server.replies = ["hmm"] * 5
+    got = code(repo, server, "edit it")
+    assert got.returncode == 42 and len(server.sent) == 3
+
+
+def test_steps_run_out(repo, server):
+    server.replies = [act("Glob", why=str(i), pattern="*") for i in range(5)]
+    got = code(repo, server, "wander", steps=2)
+    assert got.returncode == 42 and "stopped after 2 steps" in got.stdout
+
+
+def test_a_server_that_takes_only_llama_cpps_form(repo, server):
+    server.schema_refused = True
+    server.replies = [DONE]
+    got = code(repo, server, "nothing")
+    assert got.returncode == 0, got.stdout
+    assert [m["response_format"]["type"] for m in server.sent] == [
+        "json_schema",
+        "json_object",
+    ]
+
+
+def test_a_model_that_doesnt_answer(repo, server):
+    server.fail["gemma3:4b"] = 500
+    got = code(repo, server, "anything")
+    assert got.returncode == 42 and "the model didn't answer" in got.stdout
+
+
+def test_more_than_one_task_and_an_empty_line_ends_it(repo, server):
+    server.replies = [DONE, DONE]
+    got = code(repo, server, "one", "two", "", "three")
+    assert got.stdout.count("done   ") == 2 and len(server.sent) == 2
+
+
+@pytest.mark.parametrize("argv,said", [
+    (["--url", "http://127.0.0.1:1/v1", "--model", "m"], "code --box BOX"),
+    (["--box", "nowhere", "--url", "http://127.0.0.1:1/v1", "--model", "m"], "is not a box"),
+    (["--url", "http://example.com/v1"], "is not on this machine"),
+    (["--url", "http://127.0.0.1:1/v1", "--steps", "0"], "code --box BOX"),
+])  # fmt: skip
+def test_what_is_refused_before_anything_is_sent(repo, argv, said):
+    box = (
+        ["--box", repo.parent / "box"]
+        if "--box" not in argv and "--model" not in argv
+        else []
+    )
+    model = ["--model", "m"] if "--model" not in argv and box else []
+    got = rat("code", *box, *model, *argv)
+    assert got.returncode == 2 and said in got.stderr, got.stderr
+
+
+# ── a bug whose cause is in one file and its symptom in another ─────────────
+
+
+@pytest.fixture
+def two(tmp_path):
+    """config names the setting retries; client reads retry."""
+    r = tmp_path / "two"
+    (r / "src").mkdir(parents=True)
+    (r / "tests").mkdir()
+    (r / "src" / "config.py").write_text(
+        'DEFAULTS = {"retries": 3}\n\n\ndef load():\n    return dict(DEFAULTS)\n'
+    )
+    (r / "src" / "client.py").write_text(
+        'from config import load\n\n\ndef make_client():\n    return {"retries": load()["retry"]}\n'
+    )
+    (r / "tests" / "conftest.py").write_text(
+        "import sys\nfrom pathlib import Path\n\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+    )
+    (r / "tests" / "test_client.py").write_text(
+        "from client import make_client\n\n\ndef test_defaults():\n"
+        '    assert make_client() == {"retries": 3}\n'
+    )
+    got = rat(
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+    )
+    assert got.returncode == 0, got.stderr
+    return r
+
+
+TASK = "tests/test_client.py fails: KeyError: 'retry'. Fix it."
+FIX = act(
+    "Edit",
+    path="src/client.py",
+    old='    return {"retries": load()["retry"]}',
+    new='    return {"retries": load()["retries"]}',
+)
+
+
+def test_the_tests_a_task_names_are_run_first_and_the_trail_shown(two, server):
+    server.replies = [FIX, DONE]
+    got = code(two, server, TASK, "y")
+    assert "tests  tests/test_client.py compiles; 1 test file reaches it" in got.stdout
+    assert "shown  src/client.py, which the failure runs through" in got.stdout
+    opening = server.sent[0]["messages"][1]["content"]
+    assert "What the tests say of tests/test_client.py now:\n" in opening
+    assert "KeyError: 'retry'" in opening
+    assert (
+        "src/client.py, which the failure runs through, as it is now:\n1\tfrom config import load"
+        in opening
+    )
+    assert "src/config.py, which" not in opening, "only what the trail runs through"
+    assert (two / "src" / "client.py").read_text().count('load()["retries"]') == 1, (
+        "shown counts as read: no step lost to hook-read-first"
+    )
+    assert told(server).endswith(
+        "1 passed. Its checks pass: if that was the task, say Done."
+    )
+
+
+def test_an_edit_to_a_test_is_flagged_to_you(two, server):
+    cheat = act(
+        "Edit",
+        path="tests/test_client.py",
+        old='    assert make_client() == {"retries": 3}',
+        new='    assert make_client() == {"retry": 3}',
+    )
+    server.replies = [act("Read", path="tests/test_client.py"), cheat, DONE]
+    got = code(two, server, TASK, "n")
+    assert "(this changes a test)\n  --- a/tests/test_client.py" in got.stdout
+    assert "never the test" in server.sent[0]["messages"][0]["content"]
+
+
+def test_a_task_that_names_no_file_runs_no_test(two, server):
+    server.replies = [DONE]
+    got = code(two, server, "make the client retry")
+    assert "tests  " not in got.stdout and "shown  " not in got.stdout
+
+
+def test_old_must_be_whole_lines(two, server):
+    part = act(
+        "Edit", path="src/client.py", old="return {", new='return {"retries": 3}'
+    )
+    server.replies = [part, DONE]
+    got = code(two, server, TASK)
+    assert "allow?" not in got.stdout
+    assert "old must be whole lines" in told(server)
+
+
+def test_after_an_edit_the_file_as_it_is_now_counts_as_read(repo, server):
+    again = act("Edit", path="src/net.py", old="RETRY_LIMIT = 5", new="RETRY_LIMIT = 6")
+    server.replies = [READ, EDIT, again, DONE]
+    got = code(repo, server, "raise the retry limit", "y", "y")
+    assert (repo / "src" / "net.py").read_text().startswith("RETRY_LIMIT = 6\n"), (
+        got.stdout
+    )
+    assert "Edited src/net.py. It is now:\n1\tRETRY_LIMIT = 5" in told(server, 2)
+    assert "blocked" not in got.stdout
+
+
+def test_the_tests_of_what_the_trail_imports_are_run_too(two, server):
+    (two / "src" / "units.py").write_text("def to_ms(s):\n    return s * 100\n")
+    (two / "src" / "client.py").write_text(
+        "from config import load\nfrom units import to_ms\n\n\ndef make_client():\n"
+        '    return {"retries": load()["retry"], "ms": to_ms(1)}\n'
+    )
+    (two / "tests" / "test_units.py").write_text(
+        "from units import to_ms\n\n\ndef test_to_ms():\n    assert to_ms(2) == 2000\n"
+    )
+    server.replies = [DONE]
+    got = code(two, server, TASK)
+    opening = server.sent[0]["messages"][1]["content"]
+    assert (
+        "What the tests say of src/units.py, which src/client.py imports:\n" in opening
+    )
+    assert "assert 200 == 2000" in opening
+    assert "src/config.py, which src/client.py imports" not in opening, (
+        "only what fails"
+    )
+    assert "tests  src/units.py compiles" in got.stdout

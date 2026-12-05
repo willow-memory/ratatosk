@@ -1,0 +1,704 @@
+"""fix.py, `rat fix`: each failure is one small task for a new chat, run N
+times; code compiles and tests each answer, and a passing one waits for
+your y. The model is the stand-in server."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import ROOT, rat
+
+UNITS = 'def seconds_to_ms(seconds):\n    """Seconds as milliseconds."""\n    return seconds * 100\n'
+CLIENT = (
+    "from config import load\nfrom units import seconds_to_ms\n\n\n"
+    "def make_client(overrides=None):\n    conf = load(overrides)\n"
+    '    return {"timeout_ms": seconds_to_ms(conf["timeout"]), "retries": conf["retry"]}\n'
+)
+UNITS_FIXED = "```python\ndef seconds_to_ms(seconds):\n    return seconds * 1000\n```"
+CLIENT_FIXED = (
+    "```python\ndef make_client(overrides=None):\n    conf = load(overrides)\n"
+    '    return {"timeout_ms": seconds_to_ms(conf["timeout"]), "retries": conf["retries"]}\n```'
+)
+
+
+def two_near(repo):
+    """Units right, and two keys near 'retry': code leaves it to the model."""
+    (repo / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    conf = repo / "src" / "config.py"
+    conf.write_text(
+        conf.read_text().replace('"retries": 3}', '"retries": 3, "retried": 0}')
+    )
+
+
+@pytest.fixture
+def bug(tmp_path):
+    """A KeyError in client.py and a wrong value from units.py below it."""
+    r = tmp_path / "repo"
+    (r / "src").mkdir(parents=True)
+    (r / "tests").mkdir()
+    (r / "src" / "config.py").write_text(
+        'DEFAULTS = {"timeout": 30, "retries": 3}\n\n\ndef load(overrides=None):\n'
+        "    conf = dict(DEFAULTS)\n    conf.update(overrides or {})\n    return conf\n"
+    )
+    (r / "src" / "units.py").write_text(UNITS)
+    (r / "src" / "client.py").write_text(CLIENT)
+    (r / "tests" / "conftest.py").write_text(
+        "import sys\nfrom pathlib import Path\n\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+    )
+    (r / "tests" / "test_client.py").write_text(
+        "from client import make_client\n\n\ndef test_defaults():\n"
+        '    assert make_client() == {"timeout_ms": 30000, "retries": 3}\n'
+    )
+    (r / "tests" / "test_units.py").write_text(
+        "from units import seconds_to_ms\n\n\ndef test_seconds_to_ms():\n"
+        "    assert seconds_to_ms(2) == 2000\n"
+    )
+    got = rat(
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+    )
+    assert got.returncode == 0, got.stderr
+    return r
+
+
+def fix(repo, server, *answers, runs=3, tests=()) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", repo.parent / "box",
+         "--url", server.url, "--model", "gemma3:4b", "--repo", repo, "--runs", str(runs), *tests],
+        input="".join(f"{a}\n" for a in answers), capture_output=True, text=True,
+        encoding="utf-8", cwd=ROOT, check=False,
+    )  # fmt: skip
+
+
+def test_two_files_fixed_leaf_first_one_small_task_each(bug, server):
+    server.replies = [UNITS_FIXED] * 3 + [CLIENT_FIXED] * 3
+    got = fix(bug, server, "y", "y")
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert out.index("task   seconds_to_ms in src/units.py:1") < out.index(
+        "task   make_client in src/client.py:5"), "what client.py imports goes first"  # fmt: skip
+    assert out.count("3 of 3 runs pass; 3 gave this fix") == 1, "units.py, by the model"
+    assert "code   'retry' to 'retries': passes" in out, "client.py, by code"
+    assert len(server.sent) == 3, "the model asked for units.py only"
+    assert "every test asked for passes" in out
+    assert "return seconds * 1000" in (bug / "src" / "units.py").read_text()
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+    first = server.sent[0]
+    assert len(first["messages"]) == 1, "a new chat, one message, no history"
+    text = first["messages"][0]["content"]
+    assert text.startswith(
+        "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE.\n\nWhat fails:\n"
+    )
+    assert "assert 200 == 2000" in text
+    assert (
+        "The code, from src/units.py:\n```python\ndef seconds_to_ms(seconds):" in text
+    )
+    assert "make_client" not in text, "only the one function"
+    assert [m["temperature"] for m in server.sent[:3]] == [0, 0.7, 0.7]
+    assert [m["seed"] for m in server.sent[:3]] == [0, 1, 2]
+    assert "response_format" not in first
+
+
+def test_the_same_bug_again_is_fixed_from_the_book_with_no_model(bug, server):
+    server.replies = [UNITS_FIXED] * 3
+    got = fix(bug, server, "y", "y")
+    assert got.returncode == 0, got.stdout
+    assert got.stdout.count("kept   fix row") == 2, "the model's fix and code's"
+    (bug / "src" / "units.py").write_text(UNITS)
+    (bug / "src" / "client.py").write_text(CLIENT)
+    asked = len(server.sent)
+    again = fix(bug, server, "y", "y")
+    assert again.returncode == 0, again.stdout
+    assert again.stdout.count("no model was asked: a kept fix passes") == 2
+    assert "kept   fix row" not in again.stdout, "a fix from the book isn't kept twice"
+    assert len(server.sent) == asked, "no model was asked the second time"
+    assert "return seconds * 1000" in (bug / "src" / "units.py").read_text()
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_a_fix_most_people_make_needs_no_model_and_is_kept(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "pages.py").write_text("def pages(items, per):\n    return items / per\n")
+    (r / "test_pages.py").write_text(
+        "from pages import pages\n\n\ndef test_pages():\n    assert pages(7, 2) == 3\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    assert "shape  / to // (169 human fixes): passes" in got.stdout
+    assert "no model was asked: a fix most people make passes" in got.stdout
+    assert "kept   fix row" in got.stdout, "allowed, it is kept like any other"
+    assert server.sent == []
+    assert "items // per" in (r / "pages.py").read_text()
+
+
+def test_two_bugs_in_one_file_and_the_fix_that_leaves_fewest_failing(tmp_path, server):
+    """Another bug's test in the same file still fails while this one is
+    fixed; and of the fixes that pass, the one that leaves fewest failing wins,
+    not the first: False to True makes one more test pass, if not to if two."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "shop.py").write_text(
+        'def can_ship(order):\n    if not order.get("paid"):\n        return True\n    return False\n\n\n'
+        "def first_items(items, n):\n    return items[1:n]\n"
+    )
+    (r / "test_shop.py").write_text(
+        "from shop import can_ship, first_items\n\n\n"
+        'def test_paid():\n    assert can_ship({"paid": True}) is True\n\n\n'
+        'def test_unpaid():\n    assert can_ship({"paid": False}) is False\n\n\n'
+        'def test_first():\n    assert first_items(["a", "b", "c"], 2) == ["a", "b"]\n'
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\ny\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    out = got.stdout
+    assert (
+        "shape  False to True (488 human fixes): passes, 2 other still failing" in out
+    )
+    assert (
+        "shape  if not x to if x (52 human fixes): passes, 1 other still failing" in out
+    )
+    assert "shape  1 to 0 (156 human fixes): passes" in out
+    text = (r / "shop.py").read_text()
+    assert (
+        'if order.get("paid")' in text
+        and "return False" in text
+        and "items[0:n]" in text
+    )
+    assert server.sent == []
+
+
+def test_no_try_fixes_where_it_lands_so_up_the_trail_to_its_caller(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "paint.py").write_text(
+        "def lookup(table, key):\n    return table[key]\n\n\n"
+        'def colour(name):\n    return lookup({"red": 1}, name.upper())\n'
+    )
+    (r / "test_paint.py").write_text(
+        'from paint import colour\n\n\ndef test_colour():\n    assert colour("Red") == 1\n'
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    same = "```python\ndef lookup(table, key):\n    return table[key]\n```"
+    right = (
+        '```python\ndef colour(name):\n    return lookup({"red": 1}, name.lower())\n```'
+    )
+    server.replies = [same] * 3 + [right] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    out = got.stdout
+    assert "task   lookup in paint.py:1" in out
+    assert "no run fixed lookup; nothing was changed" in out
+    assert "up     no try fixed lookup; colour calls it" in out
+    assert "task   colour in paint.py:5" in out
+    assert "name.lower()" in (r / "paint.py").read_text()
+    assert "book" not in out and "shape" not in out, "--model-only: the model alone"
+    assert len(server.sent) == 6
+
+
+def test_a_failure_no_trail_places_goes_to_the_suspects(tmp_path, server):
+    """The assert names only the test; the tests that ran a function and
+    failed, against the ones that passed, say where to look."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text(
+        "def cents(amount):\n    return round(amount * 10)\n\n\n"
+        "def label(amount):\n    return f'${amount:.2f}'\n"
+    )
+    (r / "test_money.py").write_text(
+        "import unittest\n\nimport money\n\n\nclass T(unittest.TestCase):\n"
+        "    def test_cents(self):\n        to = money.cents\n        self.assertEqual(to(2.5), 250)\n\n"
+        "    def test_label(self):\n        self.assertEqual(money.label(2.5), '$2.50')\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    server.replies = [
+        "```python\ndef cents(amount):\n    return round(amount * 100)\n```"
+    ] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "trail  places no failure; the suspects, by the tests that ran them:" in out
+    assert "1.00  cents in money.py:1  (1 failing ran it, 0 passing)" in out
+    assert "label" not in out.split("task")[0], "label ran only in a passing test"
+    assert "task   cents in money.py:1" in out
+    assert "amount * 100" in (r / "money.py").read_text()
+    assert "self.assertEqual(to(2.5), 250)" in server.sent[0]["messages"][0]["content"]
+
+
+def test_your_no_doesn_t_walk_up(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "paint.py").write_text(
+        "def lookup(table, key):\n    return table[key]\n\n\n"
+        'def colour(name):\n    return lookup({"red": 1}, name.upper())\n'
+    )
+    (r / "test_paint.py").write_text(
+        'from paint import colour\n\n\ndef test_colour():\n    assert colour("Red") == 1\n'
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    server.replies = [
+        "```python\ndef lookup(table, key):\n    return table.get(key, 1)\n```"
+    ] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="n\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 42 and "not changed" in got.stdout
+    assert "  up     " not in got.stdout and len(server.sent) == 3
+
+
+def test_your_no_keeps_nothing(bug, server):
+    server.replies = [UNITS_FIXED] * 3
+    fix(bug, server, "n")
+    rows = [
+        json.loads(x)
+        for x in (bug.parent / "box" / "record.jsonl").read_text().splitlines()
+    ]
+    assert not [r for r in rows if r["kind"] == "fix"]
+
+
+def test_how_many_runs_pass_and_agree_is_shown(bug, server):
+    other = "```python\ndef seconds_to_ms(s):\n    return 1000 * s\n```"
+    server.replies = [UNITS_FIXED, "```python\ndef seconds_to_ms(seconds):\n    return seconds * 10\n```",
+                      UNITS_FIXED, CLIENT_FIXED, other, CLIENT_FIXED]  # fmt: skip
+    got = fix(bug, server, "y", "y", tests=["tests/test_units.py"])
+    assert "2 of 3 runs pass; 2 gave this fix" in got.stdout, got.stdout
+    assert got.returncode == 0
+
+
+def test_among_fixes_as_agreed_the_smallest_change_wins(bug, server):
+    """Both pass; the one that hides the wrong key with a default changes more."""
+    masked = CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
+    two_near(bug)
+    server.replies = [masked, CLIENT_FIXED, "no"]
+    got = fix(bug, server, "y", tests=["tests/test_client.py"])
+    assert "2 of 3 runs pass; 1 gave this fix" in got.stdout, got.stdout
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_the_task_carries_what_the_function_uses_and_the_names_near(bug, server):
+    server.replies = [CLIENT_FIXED] * 3
+    fix(bug, server, "n", tests=["tests/test_client.py"])
+    text = server.sent[0]["messages"][0]["content"]
+    assert "What it uses, for reading only:" in text
+    assert 'src/config.py:1\nDEFAULTS = {"timeout": 30, "retries": 3}' in text
+    assert "src/config.py:4\ndef load(overrides=None):" in text
+    assert "There is no key 'retry'. The keys near it in this code: 'retries'." in text
+    assert "'return'" not in text, "only string keys for a missing key"
+
+
+def test_one_that_reads_what_is_there_beats_one_more_runs_agree_on(bug, server):
+    two_near(bug)
+    masked = CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
+    server.replies = [masked, masked, CLIENT_FIXED]
+    got = fix(bug, server, "y", tests=["tests/test_client.py"])
+    assert "3 of 3 runs pass; 1 gave this fix" in got.stdout, got.stdout
+    assert "note" not in got.stdout
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_a_fix_that_passes_by_a_default_is_said(bug, server):
+    two_near(bug)
+    server.replies = [
+        CLIENT_FIXED.replace('conf["retries"]', 'conf.get("retry", 3)')
+    ] * 3
+    got = fix(bug, server, "n", tests=["tests/test_client.py"])
+    assert (
+        "note   it still reads 'retry', which isn't there: it passes by a default"
+        in got.stdout
+    )
+
+
+def test_one_near_key_code_fixes_it_and_asks_no_model(bug, server):
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    got = fix(bug, server, "y", tests=["tests/test_client.py"])
+    assert got.returncode == 0, got.stdout
+    assert "code   'retry' to 'retries': passes" in got.stdout
+    assert "no model was asked: code's own fix passes" in got.stdout
+    assert "runs pass" not in got.stdout
+    assert server.sent == []
+    assert 'conf["retries"]' in (bug / "src" / "client.py").read_text()
+
+
+def test_when_code_s_fix_fails_the_model_is_asked(bug, server):
+    """units.py still wrong: the rename alone can't pass."""
+    server.replies = [CLIENT_FIXED] * 3
+    got = fix(bug, server, "n", tests=["tests/test_client.py"])
+    assert "code   'retry' to 'retries': fails" in got.stdout, got.stdout
+    assert len(server.sent) == 3
+
+
+def test_more_than_one_near_name_is_left_to_the_model():
+    import fix as fx
+
+    failure = "E   KeyError: 'retry'"
+    src = 'def f(c):\n    return c["retry"]\n'
+    assert fx.renamed(failure, src, 'D = {"retries": 1, "retrys": 2}') == []
+    assert fx.renamed(failure, src, 'D = {"retries": 1}') == [
+        ("retry", "retries", 'def f(c):\n    return c["retries"]\n')
+    ]
+    assert fx.renamed(
+        "E   NameError: name 'lenght' is not defined",
+        "def f(x):\n    return lenght(x)\n",
+        "len",
+    ) == [("lenght", "len", "def f(x):\n    return len(x)\n")]
+
+
+def test_the_same_fix_spaced_otherwise_counts_as_one(bug, server):
+    spaced = UNITS_FIXED.replace("seconds * 1000", "seconds*1000")
+    server.replies = [UNITS_FIXED, spaced, UNITS_FIXED]
+    got = fix(bug, server, "y", tests=["tests/test_units.py"])
+    assert "3 of 3 runs pass; 2 gave this fix" in got.stdout, got.stdout
+
+
+def test_no_run_that_passes_changes_nothing(bug, server):
+    wrong = "```python\ndef seconds_to_ms(seconds):\n    return seconds * 10\n```"
+    server.replies = [wrong] * 3
+    got = fix(bug, server, "y")
+    assert got.returncode == 42
+    assert "no run fixed seconds_to_ms; nothing was changed" in got.stdout
+    assert "+++ b/src/units.py" not in got.stdout, "no failed try is offered"
+    assert (bug / "src" / "units.py").read_text() == UNITS, "each try put back"
+
+
+def test_an_answer_that_isnt_the_function(bug, server):
+    server.replies = ["return seconds * 1000", "sure!", "```python\nx = 1\n```"]
+    got = fix(bug, server)
+    assert got.stdout.count("it didn't answer with seconds_to_ms") == 3
+    assert (bug / "src" / "units.py").read_text() == UNITS
+
+
+def test_an_answer_that_doesnt_compile_is_said(bug, server):
+    server.replies = ["```python\ndef seconds_to_ms(seconds):\n    return = 1\n```"] * 3
+    got = fix(bug, server)
+    assert "run 1  src/units.py doesn't compile" in got.stdout
+    assert (bug / "src" / "units.py").read_text() == UNITS
+
+
+def test_your_no_changes_nothing(bug, server):
+    server.replies = [UNITS_FIXED] * 3
+    got = fix(bug, server, "n")
+    assert got.returncode == 42 and "not changed" in got.stdout
+    assert (bug / "src" / "units.py").read_text() == UNITS
+
+
+def test_a_method_keeps_its_indent(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "calc.py").write_text(
+        "class Calc:\n    def double(self, x):\n        return x * 3\n"
+    )
+    (r / "test_calc.py").write_text(
+        "from calc import Calc\n\n\ndef test_double():\n    assert Calc().double(2) == 4\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    server.replies = ["```python\ndef double(self, x):\n    return x * 2\n```"] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    assert (
+        r / "calc.py"
+    ).read_text() == "class Calc:\n    def double(self, x):\n        return x * 2\n"
+
+
+def test_nothing_failing_asks_no_model(bug, server):
+    (bug / "src" / "units.py").write_text(UNITS.replace("100", "1000"))
+    got = fix(bug, server, tests=["tests/test_units.py"])
+    assert got.returncode == 0 and "every test asked for passes" in got.stdout
+    assert server.sent == []
+
+
+@pytest.mark.parametrize("argv,said", [
+    (["--url", "http://127.0.0.1:1/v1", "--model", "m"], "fix --box BOX"),
+    (["--url", "http://example.com/v1", "--model", "m"], "is not on this machine"),
+    (["--url", "http://127.0.0.1:1/v1", "--model", "m", "--runs", "0"], "fix --box BOX"),
+    (["--url", "http://127.0.0.1:1/v1", "--model", "m", "nowhere.py"], "is not a file of"),
+])  # fmt: skip
+def test_what_is_refused_before_anything_is_sent(bug, argv, said):
+    box = (
+        []
+        if argv[0] == "--url" and said == "fix --box BOX" and "--runs" not in argv
+        else []
+    )
+    box = (
+        ["--box", bug.parent / "box"]
+        if said != "fix --box BOX" or "--runs" in argv
+        else box
+    )
+    got = rat("fix", *box, "--repo", bug, *argv)
+    assert got.returncode == 2 and said in got.stderr, got.stderr
+
+
+# ── --layered: a model run a layer at a time, through Willow's layered ─────
+
+
+def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
+    """A stand-in plays the Python that has AirLLM: it is handed
+    layered_chat.py, the pinned Willow, the model and its layers, and the
+    chat on standard input."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text("def cents(amount):\n    return round(amount * 10)\n")
+    (r / "test_money.py").write_text(
+        "from money import cents\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    model, layers, heard = (
+        tmp_path / "Coder-7B",
+        tmp_path / "layers",
+        tmp_path / "heard.json",
+    )
+    model.mkdir()
+    split(layers)
+    stub = tmp_path / "airllm-python"
+    stub.write_text(
+        f"#!{sys.executable}\nimport json, sys\n"
+        f"open({str(heard)!r}, 'w').write(json.dumps([sys.argv[1:], json.load(sys.stdin)]))\n"
+        "print(json.dumps({'reply': '```python\\ndef cents(amount):\\n"
+        "    return round(amount * 100)\\n```'}))\n"
+    )
+    stub.chmod(0o755)
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--layered", model, "--layers", layers, "--layered-python", stub, "--repo", r,
+         "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "layered answers greedily, so one run, not 3" in out
+    assert "rat fix in" in out and "Coder-7B (a layer at a time): 1 test fail" in out
+    assert "run 1  passes" in out and "run 2" not in out
+    assert "amount * 100" in (r / "money.py").read_text()
+    argv, chat = json.loads(heard.read_text())
+    assert argv[0].endswith("layered_chat.py") and argv[2:] == [
+        str(model),
+        str(layers),
+        "--checked",
+    ]
+    assert (Path(argv[1]) / "adapters/deps/layered/layered.py").is_file(), (
+        "the pinned Willow"
+    )
+    assert chat[0]["role"] == "user" and "THIS IS YOUR TASK" in chat[0]["content"]
+
+
+def test_half_a_model_or_none_is_refused(tmp_path):
+    base = [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path]
+    for more in ([], ["--url", "http://127.0.0.1:1/v1"],
+                 ["--layered", tmp_path, "--layers", tmp_path],
+                 ["--url", "http://127.0.0.1:1/v1", "--model", "m", "--layered", tmp_path]):  # fmt: skip
+        got = subprocess.run([*base, *more], capture_output=True, text=True, cwd=ROOT)
+        assert got.returncode == 2 and "--layered MODEL" in got.stderr, more
+
+
+def split(layers: Path) -> Path:
+    """A split as layered's split leaves one: a layer file and the list of
+    every file with its SHA-256."""
+    import hashlib
+
+    (layers / "splitted_model").mkdir(parents=True)
+    (layers / "splitted_model" / "model.layers.0.safetensors").write_bytes(b"layer")
+    digest = hashlib.sha256(b"layer").hexdigest()
+    (layers / "layered.json").write_text(json.dumps(
+        {"model": "m", "files": {"splitted_model/model.layers.0.safetensors": digest}}))  # fmt: skip
+    return layers
+
+
+def stand_in_layered(tmp_path, reply: str) -> tuple[Path, Path]:
+    """A stand-in for the Python that has AirLLM: it keeps what it heard."""
+    heard, stub = tmp_path / "heard.json", tmp_path / "airllm-python"
+    stub.write_text(
+        f"#!{sys.executable}\nimport json, sys\n"
+        f"open({str(heard)!r}, 'w').write(json.dumps([sys.argv[1:], json.load(sys.stdin)]))\n"
+        f"print(json.dumps({{'reply': {reply!r}}}))\n"
+    )
+    stub.chmod(0o755)
+    return stub, heard
+
+
+def money(tmp_path) -> Path:
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text("def cents(amount):\n    return round(amount * 10)\n")
+    (r / "test_money.py").write_text(
+        "from money import cents\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    return r
+
+
+RIGHT = "```python\ndef cents(amount):\n    return round(amount * 100)\n```"
+WRONG = "```python\ndef cents(amount):\n    return round(amount * 1)\n```"
+
+
+def ladder(tmp_path, server, stub) -> subprocess.CompletedProcess:
+    (tmp_path / "Coder-7B").mkdir(exist_ok=True)
+    if not (tmp_path / "layers").exists():
+        split(tmp_path / "layers")
+    return subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "small", "--layered", tmp_path / "Coder-7B",
+         "--layers", tmp_path / "layers", "--layered-python", stub,
+         "--repo", tmp_path / "repo", "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+
+
+def test_the_ladder_climbs_only_when_no_run_of_the_small_model_fixes_it(
+    tmp_path, server
+):
+    r = money(tmp_path)
+    stub, heard = stand_in_layered(tmp_path, RIGHT)
+    server.replies = [WRONG] * 3
+    got = ladder(tmp_path, server, stub)
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "rat fix in" in out and "small: 1 test fail" in out
+    assert (
+        "climb  no run of small fixed cents; Coder-7B (a layer at a time) next" in out
+    )
+    assert out.count("  run 1  ") == 2 and out.count("  run 3  ") == 1, "3 small, 1 big"
+    assert "1 of 4 runs pass; 1 gave this fix" in out
+    assert "amount * 100" in (r / "money.py").read_text()
+    assert len(server.sent) == 3 and heard.is_file()
+
+
+def test_the_ladder_never_climbs_past_a_fix(tmp_path, server):
+    r = money(tmp_path)
+    stub, heard = stand_in_layered(tmp_path, RIGHT)
+    server.replies = [RIGHT] * 3
+    got = ladder(tmp_path, server, stub)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "  climb  " not in got.stdout and not heard.exists(), (
+        "the big one, never asked"
+    )
+    assert "amount * 100" in (r / "money.py").read_text()
+
+
+def test_layered_chat_refuses_a_split_that_isnt_whole(tmp_path):
+    import willow_pin
+
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "layered_chat.py"), str(willow_pin.default_root()),
+         str(tmp_path), str(tmp_path)],
+        input="[]", capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    assert got.returncode == 42 and "has no layered.json: split it first" in got.stderr
+    got = subprocess.run([sys.executable, str(ROOT / "layered_chat.py")], capture_output=True,
+                         text=True)  # fmt: skip
+    assert got.returncode == 2 and "layered_chat.py" in got.stderr
+
+
+def test_when_no_try_fixes_what_the_trail_points_at_the_suspects_are_next(
+    tmp_path, server
+):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "money.py").write_text(
+        "def rate():\n    return 10\n\n\n"
+        "def cents(amount):\n    r = rate()\n    if r != 100:\n"
+        "        raise ValueError('bad rate')\n    return round(amount * r)\n\n\n"
+        "def label(amount):\n    return f'${amount:.2f}'\n"
+    )
+    (r / "test_money.py").write_text(
+        "from money import cents, label\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n\n\n"
+        "def test_label():\n    assert label(2.5) == '$2.50'\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    same = (
+        "```python\ndef cents(amount):\n    r = rate()\n    if r != 100:\n"
+        "        raise ValueError('bad rate')\n    return round(amount * r)\n```"
+    )
+    server.replies = [same] * 3 + ["```python\ndef rate():\n    return 100\n```"] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "task   cents in money.py:5" in out and "no run fixed cents" in out
+    assert (
+        "trail  no try fixed what it points at; the suspects, by the tests that ran them:"
+        in out
+    )
+    assert "1.00  rate in money.py:1" in out
+    assert "task   rate in money.py:1" in out
+    assert "return 100" in (r / "money.py").read_text()
+    assert len(server.sent) == 6
+
+
+def test_a_split_that_doesnt_hold_is_never_asked(tmp_path, server):
+    money(tmp_path)
+    stub, heard = stand_in_layered(tmp_path, RIGHT)
+    server.replies = [WRONG] * 3
+    (tmp_path / "Coder-7B").mkdir()
+    layers = split(tmp_path / "layers")
+    (layers / "splitted_model" / "model.layers.0.safetensors").write_bytes(b"changed")
+    got = ladder(tmp_path, server, stub)
+    assert got.returncode == 42
+    assert (
+        "the model didn't answer: Coder-7B (a layer at a time) (OSError)" in got.stdout
+    )
+    assert not heard.exists(), "held before it is asked"
+
+
+def test_layered_chat_stops_at_the_closing_fence():
+    import layered_chat
+
+    assert not layered_chat.closed("```python\ndef f():\n    return 1\n")
+    assert layered_chat.closed("```python\ndef f():\n    return 1\n```")

@@ -1,0 +1,286 @@
+# rat
+
+A model on your own machine answers from your own files, and the answer
+waits for you. rat is the runtime that does that, over
+[Willow](https://github.com/willow-memory/Willow): Willow's kernel decides
+what is read, a local model only suggests, and only you seal.
+
+It is ratatosk put together again from Willow's add-ons, with the standard
+library and nothing else.
+
+## The three lines
+
+1. **Every model is on this machine.** A URL that isn't this machine's is
+   refused before a word is sent, and nothing goes through a proxy.
+2. **The kernel asks first.** Your question is a bite on your record; only
+   the passages it served reach the model, and a question your files can't
+   answer never reaches one.
+3. **A reply is a suggestion.** It waits on your seal, naming the model that
+   gave it. Nothing here seals, and nothing reads your key.
+
+## Set it up
+
+You need Python 3.9 or newer and a Willow git checkout that has the commit
+[willow.pin.json](willow.pin.json) names, on any branch, beside this folder
+or where `WILLOW` says. rat runs Willow's kernel and the add-ons the pin names, and only as that
+commit has them: a copy of it is made from Willow's git and kept there,
+and nothing runs when a pinned file differs. `python willow_pin.py follow`
+moves the pin to Willow's newest, keeping it only when `check.py` passes.
+
+    python runtime.py check
+
+Then make your box, reading your folder where it is:
+
+    python runtime.py start --box ~/rat-box --key ~/rat-key --pile ~/notes
+
+Willow's kernel lays it, and writes your seal key at `--key`; nothing here
+reads it. Willow's starter words are copied beside the box for you to add
+your own to. A box, key or words list already there is never laid over.
+
+And run a model server: Ollama, llama.cpp's `llama-server`, LM Studio or any
+of the others Willow's local-model knows.
+
+## Use it
+
+    python runtime.py ask --box ~/rat-box when does the first frost come
+
+`ask` is your box's answer with no model: the passages the kernel serves for
+the question, from an index kept beside the box (Willow's indexed-bite,
+brought current first, so a file you changed is read again). It is the
+kernel's own bite, with the same passages and the same row on your record,
+in a fraction of the time. Each passage says what it `lacks`, the question's
+words it doesn't hold, and personal numbers and keys are withheld from what
+prints (Willow's privacy) and counted.
+
+    python runtime.py servers
+    python runtime.py window --url http://127.0.0.1:11434/v1 --model gemma3:4b
+    python runtime.py suggest --box ~/rat-box --model qwen3:8b --model gemma3:4b \
+        "what goes in biscochitos"
+
+`suggest` has a model on this machine suggest an answer from only the
+passages served, and the suggestion waits on your seal, naming the model
+that gave it. `--model` more than once is a ladder: a model that is
+overloaded, rate limited, too small for the request, timed out or gone
+steps to the next. `servers` and `suggest` are Willow's local-model, and
+`window` is its model-window.
+
+Before a model is sent anything, the chat is weighed against the window
+that model runs with, as its own server says it, with room kept for the
+answer. A model too small for it is stepped past unasked; when no model
+named can hold it, nothing is sent, and you are told why. The chat is
+refused whole, never cut. `--ctx N` says the window when a server won't
+(llama-cpp-python's doesn't); without it, such a server is asked without
+weighing, and rat says so.
+
+A model can also run inside rat itself, with no server: add its weights
+file once, and Willow's weights-card keeps its card beside the box (its
+SHA-256, size, architecture and licence):
+
+    python runtime.py model add --box ~/rat-box --weights ~/models/qwen2.5-1.5b.gguf
+    RAT_PYTHON=~/llama/bin/python python runtime.py suggest --box ~/rat-box \
+        --weights ~/models/qwen2.5-1.5b.gguf --model gemma3:4b "what goes in biscochitos"
+
+That is the first tier: the file is held to its card (Willow's weights-pin)
+before it loads, and a file that changed since is never loaded. It runs in
+Willow's in-process, in the Python `RAT_PYTHON` names, which needs
+llama-cpp-python. When it has nothing to propose, the server tier is asked.
+There is no cloud tier.
+
+Every answer from a server is asked for in a shape, an answer and the
+passages it cites, and held to them by Willow's sentence-check: an answer
+with a word or number no passage it cites holds, or one citing the wrong
+passage, is printed and struck, and proposed to no one. That is what makes
+a small model useful. Asked unshaped, Qwen2.5 0.5B never wrote the `[1]`
+that cites a passage, so nothing it said was proposed; shaped, six of seven
+answers were proposed, each citing the passage that held it, and the one
+that cited the wrong passage was struck. (The model loaded inside rat is
+not shaped yet: Willow's in-process asks its own way.)
+
+## Code with it
+
+    python runtime.py start --box ~/proj-box --key ~/rat-key --pile ~/proj
+    cd ~/proj
+    python ~/rat/runtime.py code --box ~/proj-box \
+        --url http://127.0.0.1:11434/v1 --model qwen2.5-coder:7b --python .venv/bin/python
+
+`code` is a seat in your repository: you type a task, and a model on this
+machine works it one action at a time, Search, Read, Glob, Edit, Write,
+Bash or Done, until it says it is done. Each edit is shown to you as a
+diff, each new file as one, and each command as it will run, and nothing
+happens until you type `y`.
+
+    > raise the retry limit to 5
+      look   3 places hold its words
+      read   src/net.py
+      edit   src/net.py
+      --- a/src/net.py
+      +++ b/src/net.py
+      @@ -1,4 +1,4 @@
+      -RETRY_LIMIT = 3
+      +RETRY_LIMIT = 5
+      allow? [y/N] y
+      checks src/net.py compiles; 1 test file reaches it (tests/test_net.py): 1 passed.
+      done   Raised the retry limit to 5.
+
+The work that doesn't need a model is done without one, so a smaller model
+can sit here:
+
+- **The kernel looks first.** The task's words are bitten from the box before
+  the model's first step, and the places that hold them are what it reads
+  first. `Search` is the same bite.
+- **Each reply is one action, held by grammar.** The server is asked for one
+  of seven JSON shapes, so a small model can't send a broken call.
+- **Willow's hooks hold every call**, called as Claude Code calls them:
+  hook-guard (never your key, never a write into the box), hook-leaks (no
+  key or password written or run), hook-read-first (no edit to a file it
+  hasn't read as it now is), hook-errors (the third same failure is blocked
+  and named), and hook-impact (before an edit, the places in your files that
+  name it). A block is said to you and to the model.
+- **Code compiles and tests, not the model.** After each edit you allow,
+  Willow's hook-checks compiles the file and runs the tests that reach it
+  (`--python PY` names the Python your tests need; rat's own by default),
+  and hands the model only what failed. The model writes the small diff;
+  code says whether it worked.
+- **Privacy first**: what a file or a command shows the model goes through
+  Willow's privacy, so personal numbers and keys are withheld.
+- **No shell, no way out**: a command is one program and its arguments, and
+  every path is the repository's.
+- **A file read again unchanged** isn't shown again: the model is told it
+  has those lines, and to edit or be done.
+- **The same reply three times running, or the same action a fourth time in
+  a task** (the hooks have had their word on the third), ends the task, said.
+
+## Fix failing tests, one small task at a time
+
+    python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--runs N] [TEST ...]
+
+A small model isn't given a job and left to plan it. It is given one task:
+**THIS IS YOUR TASK. FIX THE BUG IN THIS CODE.**, the failure, and the one
+function the failure lands in, in a new chat with no history. It answers with
+the function, fixed. The rest is code:
+
+- **Code finds the task.** Willow's hook-checks runs the tests. Each failure
+  lands in the deepest function of the repository's own code in its trail,
+  or, when the trail stops in the test, a function the failing line calls.
+  What another target's file imports goes first.
+- **When no trail places it**, as when a unittest assert names only the
+  test's own line, Willow's suspects runs the tests once and ranks the
+  functions the failing tests ran and the passing ones didn't (spectrum-based
+  fault localization, by Ochiai). The first is the task; the next two are
+  tried in turn when no try fixes it.
+- **Code gives it what it needs to read.** With the function come the
+  functions it calls from the repository, and the module-level names those
+  read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,
+  name or attribute that isn't there, a line says which ones near it are
+  (`There is no key 'retry'. The keys near it in this code: 'retries'.`).
+- **The book first.** Each fix you allow is kept on the box's record by
+  Willow's fix-book, by its shape: the kind of failure, and the edit with the
+  missing key, the one near it, or a number scaled by what the assert wanted
+  over what it got. The next failure of that kind gets the kept fixes
+  replayed and tested before anything else; one that passes is shown, and no
+  model is asked. A fix from the book isn't kept twice.
+- **Then the starter shapes**, after code's own fix: the eighteen one-token
+  fixes human-written fixes in popular Python projects made most often
+  (`True` to `False`, an off-by-one, `/` to `//`, `if not`), counted from
+  PySStuBs (CC BY 4.0). One you allow is kept.
+- **Fewest left failing.** A fix passes when no test fails that didn't
+  before, fewer fail, and its own test passes, so another bug's test in the
+  same file can still fail. Of the fixes that pass at a step, the one that
+  leaves fewest failing is shown, not the first.
+- **Code fixes what it can by itself.** When the missing key, name or
+  attribute has exactly one near it, code puts that one in its place and runs
+  the tests. If they pass, that is the fix shown to you, and no model is asked.
+- **Three runs of the same task** (`--runs N`): the first at temperature 0,
+  the rest at 0.7 with seeds of their own. Each answer is put in place,
+  compiled and tested, and the file put back.
+- **Code picks.** Of the answers whose tests pass: one that no longer reads
+  the missing key or name, then the one most runs agree on, then the one that
+  changes least. One that passes only by a default (`conf.get("retry", 3)`)
+  is said to be that. It is held by hook-guard
+  and hook-leaks, then shown to you as a diff with how many runs passed and
+  agreed. Your `y` writes it; the tests run again, and what still fails is
+  the next task.
+
+**A model bigger than this machine.** `--layered MODEL --layers DIR
+--layered-python PY` asks, in place of a server, a model run a layer at a
+time from disk by Willow's layered add-on (AirLLM), in PY, the Python that
+has AirLLM; `layered.py split` cuts the model once into DIR. A 15 GB
+Qwen2.5-Coder 7B at full precision answered a one-function fix in at most
+2.7 GB of memory on 4 CPU threads, at about a token every ten seconds. It
+answers greedily, so it is asked once a task, not three times.
+
+**A ladder.** Give both `--url --model` and `--layered`, and a task goes to
+the server's small model first, three runs; only one that none of them
+fixes climbs to the layered model, asked once. The small fast model takes
+what it can, and the big slow one only the rest.
+
+On a bug spread over two files (a wrong unit in one, a wrong key in the file
+that uses it), a 7B coder fixed both, one task each, in about two minutes on
+four CPU cores, where the same model as an agent in `rat code` didn't. Until
+the task carried the near-key line, every run hid the wrong key behind a
+default, and the tests passed it. With code making the near-key fix itself,
+a 3B coder fixes the whole bug in under twenty seconds: the wrong unit by the
+model (two runs of three), the wrong key by code. A 1.5B coder still can't
+fix the wrong unit in nine runs. Once the 3B had fixed it and you had
+allowed it, the same bug again took no model at all, and neither did a new
+one of the same shape (`minutes * 6` where the test wanted `* 60`).
+
+## Bugs no one has seen
+
+    python plant.py make --lib LIB --to DIR --python PY [--each N]
+    python plant.py run --plants DIR --url URL --model NAME --python PY [--model-only]
+        [--part K/N [--left] [--past RESULTS.json ...]]
+    python plant.py sum --plants DIR --model NAME [--model-only]
+
+`plant.py` measures `rat fix` on bugs no one has seen, in code people
+wrote: modules of a Python 3.9 standard library (an extracted CPython
+source's `Lib`, run by a 3.9 interpreter), each with its own tests. It
+plants a bug by undoing a fix people make most (the starter shapes'
+counts), keeps the plants the module's tests catch, and gives each to `rat
+fix` blind, in a copy with a new box. `--model-only` measures the model
+alone, since a starter shape would undo its own plant. No CPython code is
+in rat.
+
+A run of every plant takes hours. `--part K/N` runs one of N parts, so each
+ends before a limit on how long a job may run; Willow's test-shards cuts
+them by how long each plant took in an earlier run's results, so the parts
+end about together, and `sum` adds the parts' results up. A part that ran
+long is no loss: `--left` cuts only the plants no part has run yet.
+
+Two steps of `rat fix` came from it: when no try fixes the function a
+failure lands in, the next one up the trail, its caller, is the next task
+(a wrong argument surfaces in the function it is passed to); and
+`--model-only`, the model with the book, code's own fix and the shapes left
+out.
+
+## Whether a model is still the one you trusted
+
+    python runtime.py model add --box ~/rat-box --weights ~/models/qwen.gguf \
+        --runs http://127.0.0.1:11434/v1
+    python runtime.py same-way --box ~/rat-box --url http://127.0.0.1:11434/v1 --model qwen
+    python runtime.py drift freeze --box ~/rat-box --url http://127.0.0.1:11434/v1 \
+        --model qwen --weights ~/models/qwen.gguf
+    python runtime.py drift again ...
+
+`model add` puts the hash of the model's card on your record (Willow's
+model-card), with the server that runs it, so the model can't change
+unseen. `same-way` asks your questions (`~/rat-box.rat/questions.txt`, one a
+line) several times and says how often an answer flips. `drift freeze`
+keeps a model's answers to them beside the box, and `drift again` asks
+again and flags an answer that changed while the model's name and card
+stayed the same: a model swapped or retuned behind the same name. Neither
+puts a question on your record.
+
+## Check a change
+
+    python check.py
+
+    python bench.py run --box BOX "question" --to before.json
+    python bench.py compare before.json after.json
+
+`bench.py` (osier's) times `ask` the way pyperformance does and says whether
+a change made it faster or slower past the noise.
+
+The pin, ruff, and the tests. A test that needs a real model runs when
+`RAT_MODEL_URL` and `RAT_MODEL` name a server's, or `RAT_PYTHON` (with
+llama-cpp-python) and `RAT_WEIGHTS` a GGUF file, and says it skipped when not.
