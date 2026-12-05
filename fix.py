@@ -216,6 +216,12 @@ class Target:
         self.first, self.last = span(fn)
 
     @property
+    def key(self) -> tuple[Path, int]:
+        """Its file and first line: two functions of one name in a file
+        (a constructor in each class) are two."""
+        return self.p, self.first
+
+    @property
     def rel(self) -> str:
         return self.p.relative_to(self.repo).as_posix()
 
@@ -254,7 +260,7 @@ def targets(repo: Path, said: str) -> list[Target]:
                 ),
                 None,
             )
-            if hit and (p, hit.name) not in [(q.p, q.name) for q in found]:
+            if hit and (p, span(hit)[0]) not in [q.key for q in found]:
                 found.append(Target(repo, p, hit, failure, name))
         if found:
             found[0].up = found[1 : UP + 1]
@@ -272,8 +278,8 @@ def targets(repo: Path, said: str) -> list[Target]:
                 break
     seen, uniq = set(), []
     for t in out:
-        if (t.p, t.name) not in seen:
-            seen.add((t.p, t.name))
+        if t.key not in seen:
+            seen.add(t.key)
             uniq.append(t)
     return leaf_first(repo, uniq)
 
@@ -443,7 +449,7 @@ class Fix:
             (s.model, lambda text, run: post(s.url, s.model, text, run), runs)
         ]
         self.base: set[str] = set()
-        self.swept: set = set()  # (file, function) the sweep tried
+        self.swept: set = set()  # (file, first line) of each function the sweep tried
 
     def checks(self, rel: str) -> tuple[bool, str]:
         py = ["--python", self.s.python] if self.s.python else []
@@ -516,7 +522,7 @@ class Fix:
             return ""
         frames.reverse()  # faulthandler: most recent first; pytest: last
         return "\n".join([f"_____ {rel} _____", *frames,
-                          f"E   Stuck: the test ran past {STUCK} seconds here"])  # fmt: skip
+                          f"E   TimeoutError: the test ran past {STUCK} seconds here"])  # fmt: skip
 
     def tried(self, t: Target, run: int, ask) -> tuple[str, bool, str, int]:
         """(the code it gave, whether its tests pass, what they said, how
@@ -576,7 +582,7 @@ class Fix:
         self.unfixed = False  # set when no try passed, not when you said no
         self.base = failed_ids(self.judged(t.rel)[1])  # what fails before any try
         # the fixes no model is needed for, unless the sweep tried them here
-        code_only = not self.model_only and (t.p, t.name) not in self.swept
+        code_only = not self.model_only and t.key not in self.swept
         found = self.book(t) if code_only else []
         kept = [(f"book   {lb}", c) for lb, c, starter in found if not starter]
         own = [
@@ -664,7 +670,7 @@ class Fix:
         the failing tests ran and the passing ones didn't, as one target and
         the next ones as its up, each given the first failure."""
         py = ["--python", self.s.python] if self.s.python else []
-        got = self.s.rt.willow(SUSPECTS, "--repo", self.s.repo, *py, "--json",
+        got = self.s.rt.willow(SUSPECTS, "--repo", self.s.repo, *py, "--json", "--most", str(SWEEP),
                                *self.tests, root=self.s.root)  # fmt: skip
         if got.returncode == 2:
             self.s.say(f"  suspects {got.stderr.strip()}")
@@ -678,7 +684,7 @@ class Fix:
             p = tools.inside(self.s.repo, g["path"])
             fn = next((f for f in defs(p) if f.name == g["name"]
                        and span(f)[0] == g["line"]), None) if p and p.is_file() else None  # fmt: skip
-            if fn is None or (p, fn.name) in done:
+            if fn is None or (p, span(fn)[0]) in done:
                 continue
             t = Target(self.s.repo, p, fn, failure)
             t.why = f"{t.name} is the next suspect"
@@ -708,10 +714,10 @@ class Fix:
         rungs, self.rungs = self.rungs, []
         try:
             for u in ts:
-                if (u.p, u.name) in self.swept:
+                if u.key in self.swept:
                     continue
                 fixed = self.one(u)
-                self.swept.add((u.p, u.name))
+                self.swept.add(u.key)
                 if fixed:
                     return True
         finally:
@@ -762,15 +768,15 @@ class Fix:
 
     def walk(self, t: Target, done: set) -> bool:
         """T, and when no try fixes it, the ones in its up, in turn."""
-        done.add((t.p, t.name))
+        done.add(t.key)
         fixed = self.one(t)
         for above in t.up if not fixed and self.unfixed else []:
-            if (above.p, above.name) in done:
+            if above.key in done:
                 continue
             self.s.say(
                 f"  up     no try fixed {t.name}; {above.why or above.name + ' calls it'}"
             )
-            done.add((above.p, above.name))
+            done.add(above.key)
             fixed = self.one(above)
             if fixed or not self.unfixed:
                 break
@@ -787,7 +793,7 @@ class Fix:
             if not n:
                 say("  every test asked for passes")
                 return 0
-            ts = [t for t in targets(self.s.repo, said) if (t.p, t.name) not in done]
+            ts = [t for t in targets(self.s.repo, said) if t.key not in done]
             placed = bool(ts)
             if not ts:
                 ts = self.suspected(said, done)

@@ -170,11 +170,13 @@ the function, fixed. The rest is code:
   tried in turn when no try fixes it. Before a model is asked of any of
   them, the fixes no model is needed for (the book, code's own, the starter
   shapes) are tried on the first eight: they take seconds, and a bad value
-  set in a constructor fails in many functions and ranks below them.
+  set in a constructor fails in many functions and ranks below them. Two
+  functions of one name in a file, a constructor in each class, are two.
 - **A test that never ends fails.** hook-checks stops tests that run past
   its limit and names no failing test; that counts as a failure, and
   pytest's faulthandler, after 20 seconds, prints the stack it is stuck in,
-  which is the trail: an `i = i + 0` loop lands in its own function.
+  which is the trail: an `i = i + 0` loop lands in its own function, as a
+  `TimeoutError`, a kind fix-book's shapes are tried on.
 - **Code gives it what it needs to read.** With the function come the
   functions it calls from the repository, and the module-level names those
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,

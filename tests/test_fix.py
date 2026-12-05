@@ -745,6 +745,42 @@ def test_a_bad_value_set_in_a_constructor_is_found_by_the_sweep(tmp_path, server
     assert len(server.sent) == 3, "only bump's runs: the sweep asked no model"
 
 
+def test_two_constructors_of_one_name_are_two_suspects(tmp_path, server):
+    """Box.__init__, which only the failing test ran, outranks
+    Counter.__init__, whose None is the bug, and so do four others: the
+    sweep reaches the sixth function (bump, the first, is the trail's), and trying the first __init__ doesn't
+    count as trying the second."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "count.py").write_text(
+        "class Box:\n    def __init__(self):\n        self.k = 1\n\n\n"
+        "class Counter:\n    def __init__(self):\n        self.n = None\n\n\n"
+        "def one():\n    return 1\n\n\ndef two():\n    return one() + 1\n\n\n"
+        "def three():\n    return two() + 1\n\n\n"
+        "def bump(c):\n    return three() + Box().k + c.n\n"
+    )
+    (r / "test_count.py").write_text(
+        "from count import Counter, bump\n\n\ndef test_bump():\n    assert bump(Counter()) == 4\n\n\n"
+        "def test_made():\n    assert Counter() is not None\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    same = "```python\ndef bump(c):\n    return three() + Box().k + c.n\n```"
+    server.replies = [same] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "sweep  the fixes no model is needed for, on 5 suspects first" in out
+    assert "task   __init__ in count.py:2" in out
+    assert "task   __init__ in count.py:7" in out
+    assert "self.n = None" not in (r / "count.py").read_text()
+    assert len(server.sent) == 3, "only bump's runs: the sweep asked no model"
+
+
 def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monkeypatch):
     """A run that names no failing test, since it never ended, is one
     failure, and faulthandler's stack puts it in the function that loops."""
