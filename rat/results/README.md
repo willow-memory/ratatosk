@@ -23,7 +23,7 @@ themselves are left out, as `plant.py` keeps all CPython code out of rat.
 |---|---|---|---|
 | Qwen2.5-Coder 3B (Q4) | 77ca044, before the suspects | 5 of 27, 63 model calls | 7 of 27 (4 starter shapes, 3 model), 51 calls |
 | Qwen2.5-Coder 3B (Q4) | fe7bed0 to c427d06 | **9 of 27** (8 as they were), 186 calls | **17 of 27** (13 starter shapes, 4 model), 114 calls |
-| Qwen2.5-Coder 7B (Q4) | c427d06 | running | to come |
+| Qwen2.5-Coder 7B (Q4) | c427d06 | **18 of 27** (13 as they were), 153 calls | **20 of 27** (12 starter shapes, 8 model), 105 calls |
 
 "As they were": the line came back as people wrote it; the rest pass the
 module's tests another way. The model alone (`--model-only`) leaves out the
@@ -35,6 +35,12 @@ ranks functions by the failing and passing tests that ran them) placed 7 of
 the 8 plants no trail placed, and are asked again when no try fixes what the
 trail points at; and privacy 0.1.4 stopped reading netrc.py's own code as a
 typed password, which had made hook-leaks refuse two passing fixes.
+
+The 7B fixes twice what the 3B does alone, with fewer calls, since it more
+often gets a fix in its first runs; with the full pipeline, 20 against 17.
+It fixed four the 3B never did (fractions-1, getopt-2, quopri-2, sched-3),
+and missed one the 3B fixed (quopri-1). Six neither fixed: base64-1,
+calendar-3, colorsys-1, graphlib-1, netrc-2 and quopri-3.
 
 Still missed: base64-1 is never placed (its test runs the module in a
 subprocess, where the suspects can't see); the rest are placed, and the
@@ -48,7 +54,7 @@ model's tries fail.
   what it printed. The full pipeline's JSON says 15 of 27: netrc-1 and
   netrc-3 were run again after the privacy fix, in
   [netrc-again.txt](3b/netrc-again.txt), and both were fixed, which makes 17.
-- [7b/](7b/): the 7B's parts so far. In the third part
+- [7b/](7b/): the 7B's two halves added up, and its parts. In the third part
   (`left19`), the server was killed for memory partway through (by a test
   run beside it, not by the benchmark), so getopt-3 and netrc-2 got no
   answer; their rows were taken out of that part's JSON, so `--left` runs them
