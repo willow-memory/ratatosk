@@ -93,6 +93,9 @@ NO_TEST = "no test file imports it"
 HUNG = "ran past"
 #: how long a test may run before its stack is shown, when the tests hang
 STUCK = 20
+#: hook-checks' limit on each try once the tests have hung: a try that hangs
+#: as the bug did fails in this, not in hook-checks' own 120 seconds
+HUNG_LIMIT = 30
 #: a stack faulthandler prints: `  File "PATH", line N in NAME`
 DUMPED = re.compile(r'^\s+File "([^"]+\.py)", line (\d+) in (\w+)$')
 SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
@@ -450,11 +453,20 @@ class Fix:
         ]
         self.base: set[str] = set()
         self.swept: set = set()  # (file, first line) of each function the sweep tried
+        self.limit: int | None = None  # hook-checks' limit, once the tests hung
 
     def checks(self, rel: str) -> tuple[bool, str]:
         py = ["--python", self.s.python] if self.s.python else []
+        lim = ["--timeout", str(self.limit)] if self.limit else []
         got = self.s.rt.willow(
-            HOOK_CHECKS, "check", "--repo", self.s.repo, *py, rel, root=self.s.root
+            HOOK_CHECKS,
+            "check",
+            "--repo",
+            self.s.repo,
+            *py,
+            *lim,
+            rel,
+            root=self.s.root,
         )
         return got.returncode == 0, got.stdout.strip()
 
@@ -486,6 +498,7 @@ class Fix:
                 )
                 if not k and HUNG in words:
                     words += "\n" + self.stuck(rel)
+                    self.limit = HUNG_LIMIT
                 said.append(words)
                 n += max(k, 1)
         return n, "\n".join(said)
@@ -732,8 +745,11 @@ class Fix:
             f.write_text(t.failure, encoding="utf-8")
             c.write_text(textwrap.dedent(t.source()), encoding="utf-8")
             u.write_text(uses(t), encoding="utf-8")
+            at = [int(n) for n in re.findall(rf"^{re.escape(t.rel)}:(\d+):", t.failure, re.M)
+                  if t.first <= int(n) <= t.last]  # fmt: skip
+            line = ["--line", str(at[-1] - t.first + 1)] if at else []
             got = self.s.rt.willow(BOOK, "try", "--box", self.s.box, "--failure", f,
-                                   "--code", c, "--uses", u, "--json", root=self.s.root)  # fmt: skip
+                                   "--code", c, "--uses", u, *line, "--json", root=self.s.root)  # fmt: skip
         if got.returncode == 2:
             self.s.say(f"  book   {got.stderr.strip()}")
         if got.returncode != 0:

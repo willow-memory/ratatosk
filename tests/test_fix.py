@@ -781,6 +781,33 @@ def test_two_constructors_of_one_name_are_two_suspects(tmp_path, server):
     assert len(server.sent) == 3, "only bump's runs: the sweep asked no model"
 
 
+def test_a_shape_is_tried_first_nearest_the_failing_line(tmp_path, server):
+    """`and` twice in one function, the second the bug, and the failure
+    raised two lines below it: `and to or` there is the first tried."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "gate.py").write_text(
+        "def gate(a, b, c, d):\n    if a and b:\n        return 1\n"
+        + "    x = 1\n" * 6
+        + "    if c and d:\n        return 2\n    raise ValueError(x)\n"
+    )
+    (r / "test_gate.py").write_text(
+        "from gate import gate\n\n\ndef test_gate():\n    assert gate(0, 0, 1, 0) == 2\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "shape  and to or (32 human fixes): passes" in got.stdout, got.stdout
+    assert "shape  and to or (32 human fixes): fails" not in got.stdout
+    assert "if c or d:" in (r / "gate.py").read_text()
+    assert not server.sent
+
+
 def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monkeypatch):
     """A run that names no failing test, since it never ended, is one
     failure, and faulthandler's stack puts it in the function that loops."""
@@ -811,6 +838,19 @@ def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monke
     assert re.search(r"^spin\.py:[345]: in decode$", said, re.M), said
     ts = fix.targets(r, said)
     assert [t.name for t in ts] == ["decode"]
+    # each try from here is given HUNG_LIMIT, not hook-checks' 120 seconds
+    assert f.limit == fix.HUNG_LIMIT
+    sent = []
+    f.s.root, f.s.rt = (
+        r,
+        SimpleNamespace(
+            willow=lambda *a, **k: (
+                sent.append(a) or SimpleNamespace(returncode=0, stdout="")
+            )
+        ),
+    )
+    fix.Fix.checks(f, "spin.py")
+    assert sent[0][sent[0].index("--timeout") + 1] == str(fix.HUNG_LIMIT)
     # a run that failed for another reason, naming no test, still counts one
     f.checks = lambda rel: (False, "conftest.py doesn't import")
     assert f.failing() == (1, "conftest.py doesn't import")

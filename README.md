@@ -176,7 +176,9 @@ the function, fixed. The rest is code:
   its limit and names no failing test; that counts as a failure, and
   pytest's faulthandler, after 20 seconds, prints the stack it is stuck in,
   which is the trail: an `i = i + 0` loop lands in its own function, as a
-  `TimeoutError`, a kind fix-book's shapes are tried on.
+  `TimeoutError`, a kind fix-book's shapes are tried on. Each try from then
+  on is given 30 seconds, not hook-checks' 120, so the tries that hang as the
+  bug did don't take the whole run.
 - **Code gives it what it needs to read.** With the function come the
   functions it calls from the repository, and the module-level names those
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,
@@ -191,7 +193,9 @@ the function, fixed. The rest is code:
 - **Then the starter shapes**, after code's own fix: the eighteen one-token
   fixes human-written fixes in popular Python projects made most often
   (`True` to `False`, an off-by-one, `/` to `//`, `if not`), counted from
-  PySStuBs (CC BY 4.0). One you allow is kept.
+  PySStuBs (CC BY 4.0). One you allow is kept. Twelve are tried, each
+  shape's first place before any shape's second, the place nearest the
+  failing line first.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
   same file can still fail. Of the fixes that pass at a step, the one that
