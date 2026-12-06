@@ -60,7 +60,9 @@ def test_the_command_line():
     from conftest import ROOT
 
     for argv in ([], ["make"], ["run", "--plants", "x"], ["make", "--lib", "a", "--to", "b",
-                 "--python", "p", "--model-only"]):  # fmt: skip
+                 "--python", "p", "--model-only"],
+                 ["run", "--plants", "x", "--python", "p", "--code-only", "--model", "m"],
+                 ["run", "--plants", "x", "--python", "p", "--code-only", "--model-only"]):  # fmt: skip
         got = subprocess.run([sys.executable, str(ROOT / "plant.py"), *argv],
                              capture_output=True, text=True, check=False)  # fmt: skip
         assert got.returncode == 2 and "plant.py make" in got.stderr

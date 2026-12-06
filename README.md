@@ -153,6 +153,7 @@ can sit here:
 ## Fix failing tests, one small task at a time
 
     python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--runs N] [TEST ...]
+    python runtime.py fix --box BOX --code-only [--repo DIR] [TEST ...]
 
 A small model isn't given a job and left to plan it. It is given one task:
 **THIS IS YOUR TASK. FIX THE BUG IN THIS CODE.**, the failure, and the one
@@ -244,7 +245,9 @@ one of the same shape (`minutes * 6` where the test wanted `* 60`).
     python plant.py make --lib LIB --to DIR --python PY [--each N]
     python plant.py run --plants DIR --url URL --model NAME --python PY [--model-only]
         [--part K/N [--left] [--past RESULTS.json ...]]
+    python plant.py run --plants DIR --code-only --python PY [--part K/N ...]
     python plant.py sum --plants DIR --model NAME [--model-only]
+    python plant.py sum --plants DIR --code-only
 
 `plant.py` measures `rat fix` on bugs no one has seen, in code people
 wrote: modules of a Python 3.9 standard library (an extracted CPython
@@ -252,8 +255,9 @@ source's `Lib`, run by a 3.9 interpreter), each with its own tests. It
 plants a bug by undoing a fix people make most (the starter shapes'
 counts), keeps the plants the module's tests catch, and gives each to `rat
 fix` blind, in a copy with a new box. `--model-only` measures the model
-alone, since a starter shape would undo its own plant. No CPython code is
-in rat.
+alone, since a starter shape would undo its own plant, and `--code-only`
+the other half, with no model at all (`rat fix --code-only`). No CPython
+code is in rat.
 
 A run of every plant takes hours. `--part K/N` runs one of N parts, so each
 ends before a limit on how long a job may run; Willow's test-shards cuts
