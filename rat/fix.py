@@ -83,11 +83,13 @@ import tools
 HOOK_CHECKS = seat.HOOK_CHECKS
 BOOK = "adapters/stdlib/fix-book/fix_book.py"
 SUSPECTS = "adapters/stdlib/suspects/suspects.py"
+CALL_GRAPH = "adapters/stdlib/call-graph/call_graph.py"
 TASK = "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE."
 ASK = "Reply with the whole function, fixed, in one ```python block, and nothing else."
 #: the most tasks one fix runs
 TASKS = 10
 UP = 2  # how far up the trail a task goes when no try fixes where it lands
+DOWN = 3  # how many of what it calls are tried, when no try fixes it or its up
 #: how many suspects the fixes no model is needed for are tried on, before a
 #: model is asked of the first few: a bad value set in one function (a
 #: constructor) can fail in many others, and rank below them
@@ -233,6 +235,7 @@ class Target:
         self.why = ""  # why it is next, when it is in another target's up
         self.rest: list[Target] = []  # suspects below its up, for the sweep
         self.first, self.last = span(fn)
+        self.line = fn.lineno  # its def line, as call-graph keys it
 
     @property
     def key(self) -> tuple[Path, int]:
@@ -576,6 +579,7 @@ class Fix:
         ] = {}  # what fails before, by file, till a fix is written
         self.swept: set = set()  # (file, first line) of each function the sweep tried
         self.limit: int | None = None  # hook-checks' limit, once the tests hung
+        self.graph: dict | None = None  # call-graph's, till a fix is written
 
     def checks(self, rel: str, first: list[str] | None = None) -> tuple[bool, str]:
         """hook-checks on REL; FIRST, tests run alone before the rest."""
@@ -807,6 +811,7 @@ class Fix:
         chosen = next(c for c, ok, _ in got if ok and t.put(c) == after)
         written(t.p, after)
         self.bases.clear()
+        self.graph = None
         if not booked:
             self.keep(t, was, textwrap.dedent(chosen))
         return True
@@ -933,6 +938,51 @@ class Fix:
                 break
         return fixed
 
+    def callees(self, t: Target, done: set) -> list[Target]:
+        """What T calls, by Willow's call-graph, in the order it calls them:
+        a function that handed T a wrong value has returned, so no traceback
+        shows it. The repository's own code, never a test."""
+        import runtime
+
+        if self.graph is None:
+            cg = runtime.load(self.s.root, CALL_GRAPH, "willow_call_graph")
+            self.graph = cg.graph(self.s.repo)
+        me = self.graph.get(f"{t.rel}:{t.line}")
+        out: list[Target] = []
+        for k in me.calls if me else []:
+            callee = self.graph[k]
+            p = tools.inside(self.s.repo, callee.path)
+            if p is None or not p.is_file() or seat.is_test(p.relative_to(self.s.repo)):
+                continue
+            fn = next((f for f in defs(p) if f.lineno == callee.line), None)
+            if fn is None or (p, span(fn)[0]) in done:
+                continue
+            u = Target(self.s.repo, p, fn, t.failure, t.test)
+            u.why = f"{t.name} calls {u.name}"
+            out.append(u)
+        return out[:DOWN]
+
+    def down(self, t: Target, done: set) -> bool:
+        """When no try fixed T or its up: the fixes no model is needed for,
+        on what T calls, each in turn. A model is asked only of the suspects
+        after, which the tests that ran each function rank: a callee is
+        named by the code, not by the failure."""
+        if self.model_only:
+            return False
+        rungs, self.rungs = self.rungs, []
+        try:
+            for u in self.callees(t, done):
+                if u.key in self.swept:
+                    continue
+                self.s.say(f"  down   no try fixed {t.name}; {u.why}")
+                fixed = self.one(u)
+                self.swept.add(u.key)
+                if fixed or not self.unfixed:
+                    return fixed
+        finally:
+            self.rungs = rungs
+        return False
+
     def go(self) -> int:
         say = self.s.say
         n, said = self.failing()
@@ -957,6 +1007,8 @@ class Fix:
                 say("  what fails lands in no function of the repository's own code")
                 return 42
             fixed = (not placed and self.sweep(ts[0])) or self.walk(ts[0], done)
+            if not fixed and self.unfixed and placed:
+                fixed = self.down(ts[0], done)
             if not fixed and self.unfixed and placed:
                 # the trail pointed past the bug: the tests that ran each
                 # function say where else to look

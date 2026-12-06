@@ -792,18 +792,18 @@ def test_when_no_try_fixes_what_the_trail_points_at_the_suspects_are_next(
     r.mkdir()
     (r / "money.py").write_text(
         "def rate():\n    return 10\n\n\n"
-        "def cents(amount):\n    r = rate()\n    if r != 100:\n"
+        "def cents(amount, get):\n    r = get()\n    if r != 100:\n"
         "        raise ValueError('bad rate')\n    return round(amount * r)\n\n\n"
         "def label(amount):\n    return f'${amount:.2f}'\n"
     )
     (r / "test_money.py").write_text(
-        "from money import cents, label\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n\n\n"
+        "from money import cents, label, rate\n\n\ndef test_cents():\n    assert cents(2.5, rate) == 250\n\n\n"
         "def test_label():\n    assert label(2.5) == '$2.50'\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
                "--pile", r).returncode == 0  # fmt: skip
     same = (
-        "```python\ndef cents(amount):\n    r = rate()\n    if r != 100:\n"
+        "```python\ndef cents(amount, get):\n    r = get()\n    if r != 100:\n"
         "        raise ValueError('bad rate')\n    return round(amount * r)\n```"
     )
     server.replies = [same] * 3 + ["```python\ndef rate():\n    return 100\n```"] * 3
@@ -815,6 +815,7 @@ def test_when_no_try_fixes_what_the_trail_points_at_the_suspects_are_next(
     assert got.returncode == 0, got.stdout + got.stderr
     out = got.stdout
     assert "task   cents in money.py:5" in out and "no run fixed cents" in out
+    assert "down   " not in out, "a call through a parameter names nothing"
     assert (
         "trail  no try fixed what it points at; the suspects, by the tests that ran them:"
         in out
@@ -1131,3 +1132,33 @@ def test_a_try_s_tests_are_given_ten_times_the_first_run_s_time(monkeypatch):
     monkeypatch.setattr(fixpy, "TIMES", 10_000)
     f.failing()
     assert f.limit == fixpy.CEILING, "never more than hook-checks' own"
+
+
+def test_a_wrong_value_from_a_function_that_returned_is_found_down_the_graph(tmp_path):
+    """The traceback lands in pad, which raised; the bug is in size, which
+    pad called and which had returned: no frame shows it. call-graph does."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "text.py").write_text(
+        "def pad(s, n):\n    w = size(s)\n    if w > n:\n"
+        "        raise ValueError('too wide')\n    return s + ' ' * (n - w)\n\n\n"
+        "def size(s):\n    return len(s) * 2\n"
+    )
+    (r / "test_text.py").write_text(
+        "from text import pad\n\n\ndef test_pad():\n    assert pad('ab', 3) == 'ab '\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--repo", r, "--code-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert "down   no try fixed pad; pad calls size" in got.stdout, (
+        got.stdout + got.stderr
+    )
+    assert (
+        "return len(s) * 1" in (r / "text.py").read_text()
+        or "return len(s)\n" in (r / "text.py").read_text()
+    ), got.stdout
+    assert "suspects" not in got.stdout, "found before the suspects are run"

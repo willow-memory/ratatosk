@@ -1,9 +1,10 @@
 {
   "_what": "The Willow rat runs on: its commit, the add-ons it runs, and every file of them by SHA-256. willow_pin.py refuses a Willow whose files differ; repin is the one way to move it.",
   "willow": "https://github.com/willow-memory/Willow",
-  "commit": "40a497db1779eb8e3e9f6c981308f912ba2bc046",
+  "commit": "ee1318998d7eb66a77cf65b5e97621299efb7a1b",
   "add_ons": [
     "batch-ask",
+    "call-graph",
     "fix-book",
     "habits",
     "hook-checks",
@@ -99,6 +100,8 @@
     "adapters/deps/layered/requirements-floor.txt": "124ab46c7329e7d1bc6cbb77b445a58cd4a11cb4e6464579d2f440365f0f3224",
     "adapters/deps/layered/requirements.txt": "124ab46c7329e7d1bc6cbb77b445a58cd4a11cb4e6464579d2f440365f0f3224",
     "adapters/stdlib/test-shards/README.md": "2343c736baa39630036fe0cd496252f063fad5d9c7f371136a31b7e291906a12",
-    "adapters/stdlib/test-shards/shards.py": "843505fd16d149e9b93d9f5418bb378f68afd30b05bfb19e381342112c2907a2"
+    "adapters/stdlib/test-shards/shards.py": "843505fd16d149e9b93d9f5418bb378f68afd30b05bfb19e381342112c2907a2",
+    "adapters/stdlib/call-graph/README.md": "71c9201f11260d9184deb22788d2d70337075e3fab67c1b982ab392e6f128ba2",
+    "adapters/stdlib/call-graph/call_graph.py": "9a40923e5290c3ec814c944b9303b728347092be1a01979006c89f801b950815"
   }
 }
