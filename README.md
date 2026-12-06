@@ -164,6 +164,11 @@ the function, fixed. The rest is code:
   lands in the deepest function of the repository's own code in its trail,
   or, when the trail stops in the test, a function the failing line calls.
   What another target's file imports goes first.
+- **When no try fixes where it lands, or above it**, what that function
+  calls is tried next, up to three, in the order it calls them, from
+  Willow's call-graph: a function that handed it a wrong value has
+  returned, so no traceback shows it. Only the repository's own code, and a
+  call named only where the code says what it reaches.
 - **When no trail places it**, as when a unittest assert names only the
   test's own line, Willow's suspects runs the tests once and ranks the
   functions the failing tests ran and the passing ones didn't (spectrum-based

@@ -204,7 +204,7 @@ def test_the_pin_rat_carries_holds():
     root = willow_pin.default_root()
     assert willow_pin.problems(root) == []
     assert willow_pin.load()["add_ons"] == [
-        "batch-ask", "fix-book", "habits", "hook-checks", "hook-errors", "hook-guard", "hook-impact", "hook-leaks",
+        "batch-ask", "call-graph", "fix-book", "habits", "hook-checks", "hook-errors", "hook-guard", "hook-impact", "hook-leaks",
         "hook-read-first", "index-cache", "indexed-bite", "local-model", "model-card",
         "model-drift", "model-window", "openai-compatible", "privacy", "same-way",
         "sentence-check", "starter-words", "suspects", "test-shards", "weights-card",
