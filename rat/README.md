@@ -210,13 +210,19 @@ the function, fixed. The rest is code:
   over what it got. The next failure of that kind gets the kept fixes
   replayed and tested before anything else; one that passes is shown, and no
   model is asked. A fix from the book isn't kept twice.
-- **Then the starter shapes**, after code's own fix: the eighteen one-token
+- **Then the starter shapes**, after code's own fix: the twenty-three one-token
   fixes human-written fixes in popular Python projects made most often
   (`True` to `False`, an off-by-one, `/` to `//`, `if not`), counted from
-  PySStuBs (CC BY 4.0). One you allow is kept. Up to twenty-four are
+  PySStuBs (CC BY 4.0). One you allow is kept. Up to thirty-two are
   tried, each shape's first place before any shape's second and no shape at
   more than three; of a shape's places, those
   in the conditions that lead to the failing line first, then the nearest.
+- **Then every one-token change** the shapes didn't make: an operator to
+  its opposite (`-` to `+`, `*` to `/`), a comparison to its neighbour,
+  `and` to `or`, `True` to `False`, a whole number one up or down; at most
+  sixty a function, each tested, and no model asked. A fix too rare to be a
+  shape (`-` to `+` was made 12 times) is still a token. A 3B model, given
+  the same list to pick from by number, picked the first three every time.
 - **Its own test first.** Each try runs the task's own failing test alone
   first (hook-checks' `--first`), and the rest of the test file only when
   it passes: most tries fail, and each is known in that test's time. A
@@ -283,6 +289,11 @@ fix` blind, in a copy with a new box. `--model-only` measures the model
 alone, since a starter shape would undo its own plant, and `--code-only`
 the other half, with no model at all (`rat fix --code-only`). No CPython
 code is in rat.
+
+Every plant is one token, so the one-token changes undo any plant whose
+function `rat fix` reaches: since they came in, `--code-only` measures
+finding the function more than fixing it. A bug that takes more than a
+token is the model's, and these plants don't measure that.
 
 A run of every plant takes hours. `--part K/N` runs one of N parts, so each
 ends before a limit on how long a job may run; Willow's test-shards cuts

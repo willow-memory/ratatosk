@@ -29,6 +29,9 @@ answers with that function, fixed. Everything else is code:
 - **Then the starter shapes**, after code's own fix: the one-token fixes
   most people make (True to False, an off-by-one, / to //, if not), counted
   from human-written fixes; one you allow is kept.
+- **Then every one-token change** the shapes didn't make (an operator to
+  its opposite, a comparison to its neighbour, and to or, True to False, a
+  whole number one up or down), at most EVERY a function, each tested.
 - **Code's own fix next.** A missing key, name or attribute with exactly
   one near it is replaced by that one and tested; if that passes, no model
   is asked.
@@ -56,16 +59,17 @@ once a task.
 a task none of its runs fixes climbs to the layered one, asked once. A
 small fast model takes what it can, and the big slow one only the rest.
 
-`--model-only` asks the model alone, the book, code's own fix and the starter
-shapes left out: to measure what a model does by itself. `--code-only` is the
-other half: the book, code's own fix and the starter shapes, on the trail and
-the suspects, and no model at all.
+`--model-only` asks the model alone, the book, code's own fix, the starter
+shapes and the one-token changes left out: to measure what a model does by
+itself. `--code-only` is the other half: those, on the trail and the
+suspects, and no model at all.
 """
 
 from __future__ import annotations
 
 import ast
 import difflib
+import io
 import json
 import keyword
 import math
@@ -74,6 +78,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import tokenize
 import urllib.request
 from pathlib import Path
 
@@ -86,6 +91,13 @@ SUSPECTS = "adapters/stdlib/suspects/suspects.py"
 CALL_GRAPH = "adapters/stdlib/call-graph/call_graph.py"
 TASK = "THIS IS YOUR TASK. FIX THE BUG IN THIS CODE."
 ASK = "Reply with the whole function, fixed, in one ```python block, and nothing else."
+#: the most one-token changes tried on one function, after the starter shapes
+EVERY = 60
+#: what each token may become in a one-token change
+SWAPS = {"+": ("-",), "-": ("+",), "*": ("/",), "/": ("*", "//"), "//": ("/",),
+         "<": (">", "<="), ">": ("<", ">="), "<=": (">=", "<"), ">=": ("<=", ">"),
+         "==": ("!=",), "!=": ("==",), "and": ("or",), "or": ("and",),
+         "True": ("False",), "False": ("True",)}  # fmt: skip
 #: the most tasks one fix runs
 TASKS = 10
 UP = 2  # how far up the trail a task goes when no try fixes where it lands
@@ -429,6 +441,37 @@ def changed(before: str, after: str) -> int:
     return sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in ops if op != "equal")
 
 
+def swaps(code: str) -> list[tuple[str, str, str]]:
+    """(the line, the line changed, the code changed) of each one-token
+    change: an operator to its opposite, a comparison to its neighbour, and
+    to or, True to False, a whole number one up or one down."""
+    try:
+        toks = list(tokenize.generate_tokens(io.StringIO(code).readline))
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return []
+    lines = code.splitlines(keepends=True)
+    out, seen = [], set()
+    for tok in toks:
+        if tok.type == tokenize.NUMBER and tok.string.isdigit():
+            n = int(tok.string)
+            news = [str(n + 1)] + ([str(n - 1)] if n else [])
+        elif tok.type in (tokenize.OP, tokenize.NAME):
+            news = list(SWAPS.get(tok.string, ()))
+        else:
+            continue
+        (r, a), (_, b) = tok.start, tok.end
+        if r != tok.end[0]:
+            continue
+        line = lines[r - 1]
+        for new in news:
+            changed_line = line[:a] + new + line[b:]
+            whole = "".join(lines[: r - 1]) + changed_line + "".join(lines[r:])
+            if whole not in seen:
+                seen.add(whole)
+                out.append((line.strip(), changed_line.strip(), whole))
+    return out
+
+
 def names(node) -> set[str]:
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
         n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)
@@ -742,12 +785,17 @@ class Fix:
             if code_only
         ]
         shapes = [(f"shape  {lb}", c) for lb, c, starter in found if starter]
+        listed = {t.put(c) for _, c in kept + own + shapes}
+        every = [(f"swap   `{a}` to `{b}`", c)
+                 for a, b, c in swaps(textwrap.dedent(t.source()) + "\n")
+                 if code_only and t.put(c) not in listed][:EVERY]  # fmt: skip
         got: list[
             tuple[str, bool, int]
         ] = []  # (code, passes, how many tests still fail)
         booked = False
         for stage, why in ((kept, "a kept fix passes"), (own, "code's own fix passes"),
-                           (shapes, "a fix most people make passes")):  # fmt: skip
+                           (shapes, "a fix most people make passes"),
+                           (every, "a one-token change passes")):  # fmt: skip
             got = self.stage(t, stage)
             if got:
                 booked = stage is kept
