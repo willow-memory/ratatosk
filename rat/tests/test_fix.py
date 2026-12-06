@@ -368,7 +368,12 @@ def test_when_code_s_fix_fails_the_model_is_asked(bug, server):
     server.replies = [CLIENT_FIXED] * 3
     got = fix(bug, server, "n", tests=["tests/test_client.py"])
     assert "code   'retry' to 'retries': fails" in got.stdout, got.stdout
-    assert len(server.sent) == 3
+    # config.py is imported by no test, only through client.py: a change to it
+    # is judged by the tests asked for, so None to False there fails, where it
+    # once passed for want of a test; then the suspects' own runs
+    assert "shape  None to False (64 human fixes): passes" not in got.stdout
+    assert "task   load in src/config.py:4" in got.stdout
+    assert len(server.sent) == 9, got.stdout
 
 
 def test_more_than_one_near_name_is_left_to_the_model():
@@ -702,3 +707,150 @@ def test_layered_chat_stops_at_the_closing_fence():
 
     assert not layered_chat.closed("```python\ndef f():\n    return 1\n")
     assert layered_chat.closed("```python\ndef f():\n    return 1\n```")
+
+
+def test_a_bad_value_set_in_a_constructor_is_found_by_the_sweep(tmp_path, server):
+    """The None set in __init__ fails in bump, which the trail names; three
+    functions only the failing test ran outrank __init__, which the passing
+    test ran too. The sweep tries the starter shapes on all of them before a
+    model is asked of any, and None to 0 in __init__ passes."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "count.py").write_text(
+        "class Counter:\n    def __init__(self):\n        self.n = None\n\n\n"
+        "def one():\n    return 1\n\n\ndef two():\n    return one() + 1\n\n\n"
+        "def three():\n    return two() + 1\n\n\ndef bump(c):\n    return c.n + three()\n"
+    )
+    (r / "test_count.py").write_text(
+        "from count import Counter, bump\n\n\ndef test_bump():\n    assert bump(Counter()) == 3\n\n\n"
+        "def test_made():\n    assert Counter() is not None\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    same = "```python\ndef bump(c):\n    return c.n + three()\n```"
+    server.replies = [same] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "task   bump in count.py:18" in out and "no run fixed bump" in out
+    assert "sweep  the fixes no model is needed for, on 4 suspects first" in out
+    assert "task   __init__ in count.py:2" in out
+    # None to False comes first (64 human fixes to 46) and passes too
+    assert "self.n = None" not in (r / "count.py").read_text()
+    assert "shape  None to False (64 human fixes): passes" in out
+    assert len(server.sent) == 3, "only bump's runs: the sweep asked no model"
+
+
+def test_two_constructors_of_one_name_are_two_suspects(tmp_path, server):
+    """Box.__init__, which only the failing test ran, outranks
+    Counter.__init__, whose None is the bug, and so do four others: the
+    sweep reaches the sixth function (bump, the first, is the trail's), and trying the first __init__ doesn't
+    count as trying the second."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "count.py").write_text(
+        "class Box:\n    def __init__(self):\n        self.k = 1\n\n\n"
+        "class Counter:\n    def __init__(self):\n        self.n = None\n\n\n"
+        "def one():\n    return 1\n\n\ndef two():\n    return one() + 1\n\n\n"
+        "def three():\n    return two() + 1\n\n\n"
+        "def bump(c):\n    return three() + Box().k + c.n\n"
+    )
+    (r / "test_count.py").write_text(
+        "from count import Counter, bump\n\n\ndef test_bump():\n    assert bump(Counter()) == 4\n\n\n"
+        "def test_made():\n    assert Counter() is not None\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    same = "```python\ndef bump(c):\n    return three() + Box().k + c.n\n```"
+    server.replies = [same] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "sweep  the fixes no model is needed for, on 5 suspects first" in out
+    assert "task   __init__ in count.py:2" in out
+    assert "task   __init__ in count.py:7" in out
+    assert "self.n = None" not in (r / "count.py").read_text()
+    assert len(server.sent) == 3, "only bump's runs: the sweep asked no model"
+
+
+def test_a_shape_is_tried_first_nearest_the_failing_line(tmp_path, server):
+    """`and` twice in one function, the second the bug, and the failure
+    raised two lines below it: `and to or` there is the first tried."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "gate.py").write_text(
+        "def gate(a, b, c, d):\n    if a and b:\n        return 1\n"
+        + "    x = 1\n" * 6
+        + "    if c and d:\n        return 2\n    raise ValueError(x)\n"
+    )
+    (r / "test_gate.py").write_text(
+        "from gate import gate\n\n\ndef test_gate():\n    assert gate(0, 0, 1, 0) == 2\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "shape  and to or (32 human fixes): passes" in got.stdout, got.stdout
+    assert "shape  and to or (32 human fixes): fails" not in got.stdout
+    assert "if c or d:" in (r / "gate.py").read_text()
+    assert not server.sent
+
+
+def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monkeypatch):
+    """A run that names no failing test, since it never ended, is one
+    failure, and faulthandler's stack puts it in the function that loops."""
+    import fix
+    from types import SimpleNamespace
+
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "spin.py").write_text(
+        "def decode(s):\n    i, out = 0, ''\n    while i < len(s):\n"
+        "        out += s[i]\n        i = i + 0\n    return out\n"
+    )
+    (r / "test_spin.py").write_text(
+        "from spin import decode\n\n\ndef test_decode():\n    assert decode('ab') == 'ab'\n"
+    )
+    monkeypatch.setattr(fix, "STUCK", 2)
+    f = fix.Fix.__new__(fix.Fix)
+    f.s = SimpleNamespace(python=sys.executable, repo=r)
+    f.tests = ["test_spin.py"]
+    f.checks = lambda rel: (
+        False,
+        f"{rel} failed:\nthe tests ran past 120 seconds and were stopped",
+    )
+    n, said = f.failing()
+    assert n == 1
+    import re
+
+    assert re.search(r"^spin\.py:[345]: in decode$", said, re.M), said
+    ts = fix.targets(r, said)
+    assert [t.name for t in ts] == ["decode"]
+    # each try from here is given HUNG_LIMIT, not hook-checks' 120 seconds
+    assert f.limit == fix.HUNG_LIMIT
+    sent = []
+    f.s.root, f.s.rt = (
+        r,
+        SimpleNamespace(
+            willow=lambda *a, **k: (
+                sent.append(a) or SimpleNamespace(returncode=0, stdout="")
+            )
+        ),
+    )
+    fix.Fix.checks(f, "spin.py")
+    assert sent[0][sent[0].index("--timeout") + 1] == str(fix.HUNG_LIMIT)
+    # a run that failed for another reason, naming no test, still counts one
+    f.checks = lambda rel: (False, "conftest.py doesn't import")
+    assert f.failing() == (1, "conftest.py doesn't import")

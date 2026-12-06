@@ -167,7 +167,18 @@ the function, fixed. The rest is code:
   test's own line, Willow's suspects runs the tests once and ranks the
   functions the failing tests ran and the passing ones didn't (spectrum-based
   fault localization, by Ochiai). The first is the task; the next two are
-  tried in turn when no try fixes it.
+  tried in turn when no try fixes it. Before a model is asked of any of
+  them, the fixes no model is needed for (the book, code's own, the starter
+  shapes) are tried on the first eight: they take seconds, and a bad value
+  set in a constructor fails in many functions and ranks below them. Two
+  functions of one name in a file, a constructor in each class, are two.
+- **A test that never ends fails.** hook-checks stops tests that run past
+  its limit and names no failing test; that counts as a failure, and
+  pytest's faulthandler, after 20 seconds, prints the stack it is stuck in,
+  which is the trail: an `i = i + 0` loop lands in its own function, as a
+  `TimeoutError`, a kind fix-book's shapes are tried on. Each try from then
+  on is given 30 seconds, not hook-checks' 120, so the tries that hang as the
+  bug did don't take the whole run.
 - **Code gives it what it needs to read.** With the function come the
   functions it calls from the repository, and the module-level names those
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,
@@ -182,7 +193,9 @@ the function, fixed. The rest is code:
 - **Then the starter shapes**, after code's own fix: the eighteen one-token
   fixes human-written fixes in popular Python projects made most often
   (`True` to `False`, an off-by-one, `/` to `//`, `if not`), counted from
-  PySStuBs (CC BY 4.0). One you allow is kept.
+  PySStuBs (CC BY 4.0). One you allow is kept. Twelve are tried, each
+  shape's first place before any shape's second; of a shape's places, those
+  in the conditions that lead to the failing line first, then the nearest.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
   same file can still fail. Of the fixes that pass at a step, the one that
