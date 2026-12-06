@@ -173,6 +173,10 @@ the function, fixed. The rest is code:
   shapes) are tried on the first eight: they take seconds, and a bad value
   set in a constructor fails in many functions and ranks below them. Two
   functions of one name in a file, a constructor in each class, are two.
+- **When the test runs a module in a process of its own** (`python -m
+  NAME`, or `NAME.py`), and so no trail of the child's reaches the failure,
+  the task is what the module's `if __name__ == "__main__":` calls, or its
+  `main`.
 - **A test that never ends fails.** hook-checks stops tests that run past
   its limit and names no failing test; that counts as a failure, and
   pytest's faulthandler, after 20 seconds, prints the stack it is stuck in,

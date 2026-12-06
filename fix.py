@@ -290,6 +290,72 @@ def targets(repo: Path, said: str) -> list[Target]:
     return leaf_first(repo, uniq)
 
 
+def spawned(repo: Path, said: str) -> list[Target]:
+    """When a failing test runs a module of the repository in a process of
+    its own (`-m NAME`, or NAME.py), the function the module's
+    `if __name__ == "__main__":` calls, or its `main`: no trail of the
+    child's reaches the test's failure."""
+    out: list[Target] = []
+    first = failures(said)
+    failure = "\n".join(first[0][1]).strip() if first else said.strip()
+    for tid in sorted(failed_ids(said)):
+        path, *names = tid.split("::")
+        tp = tools.inside(repo, path)
+        if tp is None or not tp.is_file() or not names:
+            continue
+        want = names[-1].split("[")[0]
+        fns = [f for f in defs(tp) if f.name == want]
+        for fn in fns:
+            said_mods = []
+            for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+                flat = [e for a in call.args
+                        for e in (a.elts if isinstance(a, (ast.List, ast.Tuple)) else [a])]  # fmt: skip
+                words = [a.value for a in flat
+                         if isinstance(a, ast.Constant) and isinstance(a.value, str)]  # fmt: skip
+                said_mods += [
+                    words[i + 1] for i, w in enumerate(words[:-1]) if w == "-m"
+                ]
+                said_mods += [
+                    w[:-3].replace("/", ".") for w in words if w.endswith(".py")
+                ]
+            for mod in dict.fromkeys(said_mods):
+                rel = Path(*mod.split("."))
+                for f in (repo / rel.with_suffix(".py"), repo / rel / "__main__.py"):
+                    p = tools.inside(repo, f.relative_to(repo).as_posix())
+                    hit = main_of(p) if p and p.is_file() else None
+                    if hit:
+                        out.append(Target(repo, p, hit, failure, names[-1]))
+                        break
+    seen, uniq = set(), []
+    for t in out:
+        if t.key not in seen:
+            seen.add(t.key)
+            uniq.append(t)
+    return uniq
+
+
+def main_of(p: Path):
+    """The function P's `if __name__ == "__main__":` calls, or its `main`."""
+    try:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+    except (SyntaxError, ValueError, OSError, UnicodeDecodeError):
+        return None
+    top = {
+        n.name: n
+        for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    for n in tree.body:
+        if (isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+                and "__name__" in ast.dump(n.test) and "__main__" in ast.dump(n.test)):  # fmt: skip
+            for c in (
+                c for b in n.body for c in ast.walk(b) if isinstance(c, ast.Call)
+            ):
+                if isinstance(c.func, ast.Name) and c.func.id in top:
+                    return top[c.func.id]
+    return top.get("main")
+
+
 def defined(repo: Path, name: str):
     """(file, def) of a top-level function, or a class's method, NAME in the repository's code."""
     for p in sorted(repo.rglob("*.py")):
@@ -825,6 +891,11 @@ class Fix:
             placed = bool(ts)
             if not ts:
                 ts = self.suspected(said, done)
+            if not ts:
+                ts = [t for t in spawned(self.s.repo, said) if t.key not in done]
+                if ts:
+                    say(f"  trail  the failing test runs {ts[0].rel} in a process of its "
+                        f"own; {ts[0].name} is what runs there")  # fmt: skip
             if not ts:
                 say("  what fails lands in no function of the repository's own code")
                 return 42
