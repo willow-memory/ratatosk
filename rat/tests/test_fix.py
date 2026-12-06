@@ -267,6 +267,42 @@ def test_code_only_walks_up_the_trail_with_no_model(tmp_path):
     assert "run 1" not in out, "no model was asked"
 
 
+def test_a_module_the_test_runs_in_a_process_of_its_own_is_found(tmp_path):
+    """base64: the test runs `python -m base64` and compares what it
+    printed, so no trail of the child's reaches the failure; its main is
+    the task."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "shout.py").write_text(
+        "import sys\n\n\ndef loud(s):\n    return s.upper()\n\n\n"
+        "def main():\n    args = sys.argv[1:]\n    if not args:\n"
+        "        print(loud(args[0]))\n    else:\n        print('nothing')\n\n\n"
+        "if __name__ == '__main__':\n    main()\n"
+    )
+    (r / "test_shout.py").write_text(
+        "import subprocess\nimport sys\n\n\ndef test_shout():\n"
+        "    out = subprocess.run([sys.executable, '-m', 'shout', 'hi'],\n"
+        "                         capture_output=True, text=True).stdout\n"
+        "    assert out == 'HI\\n'\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--repo", r, "--code-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert (
+        "runs shout.py in a process of its own; main is what runs there" in got.stdout
+    )
+    assert "    if args:\n" in (r / "shout.py").read_text()
+
+
 def test_a_failure_no_trail_places_goes_to_the_suspects(tmp_path, server):
     """The assert names only the test; the tests that ran a function and
     failed, against the ones that passed, say where to look."""
