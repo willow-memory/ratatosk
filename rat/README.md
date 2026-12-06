@@ -193,8 +193,9 @@ the function, fixed. The rest is code:
 - **Then the starter shapes**, after code's own fix: the eighteen one-token
   fixes human-written fixes in popular Python projects made most often
   (`True` to `False`, an off-by-one, `/` to `//`, `if not`), counted from
-  PySStuBs (CC BY 4.0). One you allow is kept. Twelve are tried, each
-  shape's first place before any shape's second; of a shape's places, those
+  PySStuBs (CC BY 4.0). One you allow is kept. Up to twenty-four are
+  tried, each shape's first place before any shape's second and no shape at
+  more than three; of a shape's places, those
   in the conditions that lead to the failing line first, then the nearest.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
