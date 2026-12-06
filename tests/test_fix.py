@@ -335,6 +335,37 @@ def test_a_try_that_leaves_its_own_test_failing_runs_no_other_test(tmp_path):
     assert len(log.read_text().splitlines()) <= 4 < tries
 
 
+def test_what_fails_before_is_run_once_a_file_till_a_fix(tmp_path):
+    """Walking up from lookup to colour, one file: what fails before any try
+    is the same for both, so the file's tests run for it once."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "paint.py").write_text(
+        "def lookup(table, key):\n    return table[key]\n\n\n"
+        'def colour(names):\n    return lookup({"red": 1}, names[1])\n'
+    )
+    log = tmp_path / "ran.txt"
+    (r / "test_paint.py").write_text(
+        'from paint import colour\n\n\ndef test_colour():\n    assert colour(["red", "x"]) == 1\n\n\n'
+        f"def test_other():\n    open({str(log)!r}, 'a').write('ran\\n')\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--repo", r, "--code-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "up     no try fixed lookup; colour calls it" in got.stdout
+    # the first run, what fails before, the try that passes, the last run
+    assert len(log.read_text().splitlines()) == 4
+
+
 def test_a_failure_no_trail_places_goes_to_the_suspects(tmp_path, server):
     """The assert names only the test; the tests that ran a function and
     failed, against the ones that passed, say where to look."""
