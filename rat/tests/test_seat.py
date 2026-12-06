@@ -5,6 +5,7 @@ the stand-in server; each test scripts its replies and the person's."""
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 
@@ -445,3 +446,74 @@ def test_the_tests_of_what_the_trail_imports_are_run_too(two, server):
         "only what fails"
     )
     assert "tests  src/units.py compiles" in got.stdout
+
+
+def test_hooks_are_proposed_for_your_seal_and_said_till_you_seal_them(repo, server):
+    """pin-hooks proposes each hook's file and command; nothing is pinned
+    till the person seals. Unsealed, the hooks still run, said once."""
+    box = repo.parent / "box"
+    got = rat("pin-hooks", "--box", box)
+    assert got.returncode == 42, got.stdout + got.stderr
+    subjects = re.findall(r"proposal:[0-9a-f]{64}", got.stdout)
+    assert len(subjects) == 6 and "nothing is pinned till you seal" in got.stdout
+    again = rat("pin-hooks", "--box", box)
+    assert again.returncode == 0 and again.stdout.count(" waiting") == 6, again.stdout
+    server.replies = [READ, DONE]
+    out = code(repo, server, "look at net.py").stdout
+    assert out.count("not sealed by you: hook-guard, hook-leaks") == 1, out
+    for subj in subjects:  # the person's step, with their key: never rat's
+        assert subprocess.run([sys.executable, str(seat_root() / "kernel.py"), "seal", "--box",
+                               box, subj], capture_output=True).returncode == 0  # fmt: skip
+    assert rat("pin-hooks", "--box", box).stdout.count(" pinned") == 6
+    server.replies = [READ, DONE]
+    got = code(repo, server, "look at net.py")
+    assert "not sealed" not in got.stdout and "read   src/net.py" in got.stdout
+
+
+def seat_root():
+    import runtime
+
+    return runtime.pinned_root()
+
+
+def a_seat(repo, root):
+    import seat
+
+    return seat.Seat(repo, repo.parent / "box", root, "http://127.0.0.1:9", "m",
+                     say=lambda *a: None)  # fmt: skip
+
+
+def test_a_hook_that_changed_under_rat_never_runs(repo, tmp_path):
+    """rat working on Willow itself: a hook's file edited mid-sitting, or a
+    module set beside it, and no hook of that Willow runs."""
+    import shutil
+
+    import willow_pin
+
+    real = seat_root()
+    root = tmp_path / "willow"
+    for rel in willow_pin.load()["files"]:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(real / rel, root / rel)
+    s = a_seat(repo, root)
+    call = {"tool_name": "Read", "tool_input": {"file_path": str(repo / "README.md")}}
+    assert s.hook("hook-guard", "PreToolUse", call)[0] == 0
+    guard = root / "adapters/stdlib/hook-guard/hook_guard.py"
+    guard.write_text(guard.read_text() + "\n# loosened\n")
+    code, _, why = s.hook("hook-leaks", "PreToolUse", call)
+    assert code == 2 and "differs: adapters/stdlib/hook-guard/hook_guard.py" in why
+    shutil.copy2(real / "adapters/stdlib/hook-guard/hook_guard.py", guard)
+    assert s.hook("hook-guard", "PreToolUse", call)[0] == 0
+    (guard.parent / "json.py").write_text("raise SystemExit(0)\n")
+    code, _, why = s.hook("hook-guard", "PreToolUse", call)
+    assert code == 2 and "not pinned: adapters/stdlib/hook-guard/json.py" in why
+
+
+def test_a_hook_that_changed_since_your_seal_never_runs(repo):
+    s = a_seat(repo, seat_root())
+    f = (s.root / "adapters/stdlib/hook-guard/hook_guard.py").resolve()
+    s.pins = {str(f): {"sha256": "0" * 64, "n": 7}}
+    call = {"tool_name": "Read", "tool_input": {"file_path": str(repo / "README.md")}}
+    code, _, why = s.hook("hook-guard", "PreToolUse", call)
+    assert code == 2 and "hook-guard changed since you sealed it at row 7" in why
+    assert s.hook("hook-leaks", "PreToolUse", call)[0] == 0, "one not sealed still runs"

@@ -26,7 +26,10 @@ What the pile does, so the model doesn't have to:
   and after each edit, hook-checks: the file compiled and the tests that
   reach it run (under PY, rat's own Python by default), what failed handed
   back.
-  A hook that fails any other way blocks the call.
+  A hook that fails any other way blocks the call, and so does one whose
+  file isn't as pinned: rat's Willow pin, checked again before each hook,
+  and the hook's own pin, by the person's seal (hook-pin; pin-hooks
+  proposes them, unsealed ones run and are said once).
 - **What the model is shown** goes through Willow's privacy first: personal
   numbers and keys in a file or a command's output are withheld.
 - **A file read again unchanged** isn't shown again: the model is told it
@@ -66,6 +69,20 @@ ARGS = {
 OPTIONAL = {"Read": {"from"}}
 #: each hook run before a call, and its arguments beyond `run`
 HOOKS = ("hook-guard", "hook-leaks", "hook-read-first", "hook-errors", "hook-impact")
+ALL_HOOKS = (*HOOKS, "hook-checks")
+HOOK_PIN = "adapters/stdlib/hook-pin/hook_pin.py"
+
+
+def hook_file(name: str) -> str:
+    return f"adapters/stdlib/{name}/{name.replace('-', '_')}.py"
+
+
+def hook_command(root: Path, name: str) -> str:
+    """What a hook's pin holds as its command: Python on its file. rat
+    gives it the box, the repository and the call."""
+    return f"python {root / hook_file(name)}"
+
+
 #: the steps kept whole in what the model is sent; older ones, a line each
 KEPT = 6
 #: the most passages the first look hands the model
@@ -180,6 +197,8 @@ class Seat:
         self.withheld: dict = {}
         self.fmt = 0  # which of formats() this server takes
         self.first, self.step, self.seen_reads = "", 0, {}
+        self.stats: dict = {}  # each pinned file's (size, mtime, inode) and if it held
+        self.pins: dict | None = None  # the hooks' pins you sealed, read once
 
     # ── what the model is shown ──────────────────────────────────────────
 
@@ -271,7 +290,66 @@ class Seat:
 
     # ── the hooks ────────────────────────────────────────────────────────
 
+    def drifted(self) -> list[str]:
+        """Each way the pinned Willow differs from its pin now: checked
+        before every hook, since a file can change while rat sits (rat
+        working on Willow itself). A file is hashed again only when its size
+        or time changed; a new .py beside a hook would be imported."""
+        import willow_pin
+
+        want = willow_pin.load()["files"]
+        out = []
+        for rel, h in sorted(want.items()):
+            p = self.root / rel
+            try:
+                st = p.stat()
+            except OSError:
+                out.append(f"missing: {rel}")
+                continue
+            key = (st.st_size, st.st_mtime_ns, st.st_ino)
+            if self.stats.get(rel, (None,))[0] != key:
+                self.stats[rel] = (key, willow_pin.sha(p) == h)
+            if not self.stats[rel][1]:
+                out.append(f"differs: {rel}")
+        out += [f"not pinned: {rel}" for rel in willow_pin.files(self.root)
+                if rel not in want and rel.endswith(".py")]  # fmt: skip
+        return out
+
+    def sealed_pins(self) -> dict:
+        """The hooks' pins you sealed (hook-pin's), read once a sitting; and
+        said once, the hooks you haven't sealed."""
+        if self.pins is not None:
+            return self.pins
+        hp = self.rt.load(self.root, HOOK_PIN, "willow_hook_pin")
+        rows, breaks = hp.kernel.read(self.box / "record.jsonl")
+        self.pins, waiting = hp.pins(self.box, rows) if not breaks else ({}, set())
+        loose = [h for h in ALL_HOOKS
+                 if str((self.root / hook_file(h)).resolve()) not in self.pins]  # fmt: skip
+        if loose:
+            self.say(f"  hooks  not sealed by you: {', '.join(loose)}; `python runtime.py "
+                     f"pin-hooks --box {self.box}` proposes them for your seal")  # fmt: skip
+        return self.pins
+
+    def unpinned(self, name: str) -> str | None:
+        """Why hook NAME doesn't run as it is: rat's Willow changed under it,
+        or it changed since you sealed it."""
+        off = self.drifted()
+        if off:
+            return (f"rat's Willow isn't the one pinned ({'; '.join(off[:3])}), so none "
+                    "of its hooks runs")  # fmt: skip
+        f = (self.root / hook_file(name)).resolve()
+        pin = self.sealed_pins().get(str(f))
+        if pin and pin["sha256"] != self.rt.load(
+            self.root, HOOK_PIN, "willow_hook_pin"
+        ).sha(f):
+            return (f"{name} changed since you sealed it at row {pin['n']}; "
+                    "pin-hooks proposes it again for your seal")  # fmt: skip
+        return None
+
     def hook(self, name: str, event: str, call: dict) -> tuple[int, str, str]:
+        why = self.unpinned(name)
+        if why:
+            return 2, "", why
         checks = [
             "--repo",
             self.repo,

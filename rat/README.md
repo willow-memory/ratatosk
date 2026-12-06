@@ -136,6 +136,14 @@ can sit here:
   hasn't read as it now is), hook-errors (the third same failure is blocked
   and named), and hook-impact (before an edit, the places in your files that
   name it). A block is said to you and to the model.
+- **A hook runs only as pinned.** Before each hook, rat holds its Willow to
+  the pin again: a file changed since it started (as when rat works on
+  Willow itself), or a new module set beside a hook, and no hook runs. With
+  Willow's hook-pin you pin each hook too, by your seal:
+  `python runtime.py pin-hooks --box BOX` proposes the six, and
+  `python kernel.py seal --box BOX SUBJECT` is yours. A hook changed since
+  you sealed it never runs; one you haven't sealed still runs, and rat says
+  so once a sitting. Nothing in rat seals.
 - **Code compiles and tests, not the model.** After each edit you allow,
   Willow's hook-checks compiles the file and runs the tests that reach it
   (`--python PY` names the Python your tests need; rat's own by default),
