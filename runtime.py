@@ -16,6 +16,7 @@
     python runtime.py drift freeze --box BOX --url URL --model NAME [--questions FILE]
                                    [--weights FILE] [--reasoning EFFORT]
     python runtime.py drift again --box BOX --url URL --model NAME [--weights FILE]
+    python runtime.py pin-hooks --box BOX [--now TS]
     python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
                            [--python PY]
     python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--python PY]
@@ -177,6 +178,50 @@ def options(argv: list[str], takes: set, many: set = frozenset()) -> dict | None
         else:
             o[a] = v
     return o
+
+
+def pin_hooks(argv: list[str]) -> int:
+    """Each of the seat's hooks proposed as a hook-pin pin, its file's
+    SHA-256 and command, for the person to seal; one sealed and unchanged,
+    or waiting, is left as it is. Nothing here seals."""
+    import seat
+
+    o = options(argv, {"--box", "--now"})
+    if o is None or "--box" not in o:
+        return refuse("pin-hooks --box BOX [--now TS]")
+    box = Path(o["--box"]).resolve()
+    if not (box / "kernel.json").is_file():
+        return refuse(f"{box} is not a box: start --box BOX --pile REPO makes one")
+    try:
+        root = pinned_root()
+    except ValueError as e:
+        return refuse(f"the Willow pin doesn't hold, so nothing was proposed: {e}")
+    hp = load(root, seat.HOOK_PIN, "willow_hook_pin")
+    rows, breaks = hp.kernel.read(box / "record.jsonl")
+    if breaks:
+        return refuse(f"{box}'s record doesn't verify")
+    pinned, waiting = hp.pins(box, rows)
+    now = ["--now", o["--now"]] if "--now" in o else []
+    proposed = 0
+    for name in seat.ALL_HOOKS:
+        f = root / seat.hook_file(name)
+        state, said = hp.state(f, pinned, waiting)
+        if state in ("pinned", "waiting"):
+            print(f"{name:16} {state}")
+            continue
+        got = willow(seat.HOOK_PIN, "--box", box, "approve", "--file", f,
+                     "--hook", seat.hook_command(root, name), *now, root=root)  # fmt: skip
+        if got.returncode != ESCALATE:
+            sys.stderr.write(got.stderr)
+            return got.returncode or REFUSED
+        subj = re.search(r"proposal:[0-9a-f]{64}", got.stdout)
+        print(
+            f"{name:16} proposed: python kernel.py seal --box {box} {subj[0] if subj else '?'}"
+        )
+        proposed += 1
+    if proposed:
+        print("nothing is pinned till you seal each with your key")
+    return ESCALATE if proposed else 0
 
 
 def start(argv: list[str]) -> int:
@@ -643,6 +688,8 @@ def main(argv: list[str]) -> int:
         return same_way(argv[1:])
     if argv[:1] == ["drift"]:
         return drift(argv[1:])
+    if argv[:1] == ["pin-hooks"]:
+        return pin_hooks(argv[1:])
     if argv[:1] == ["code"]:
         import seat
 

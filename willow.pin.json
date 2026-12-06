@@ -12,6 +12,7 @@
     "hook-guard",
     "hook-impact",
     "hook-leaks",
+    "hook-pin",
     "hook-read-first",
     "index-cache",
     "indexed-bite",
@@ -102,6 +103,8 @@
     "adapters/stdlib/test-shards/README.md": "2343c736baa39630036fe0cd496252f063fad5d9c7f371136a31b7e291906a12",
     "adapters/stdlib/test-shards/shards.py": "843505fd16d149e9b93d9f5418bb378f68afd30b05bfb19e381342112c2907a2",
     "adapters/stdlib/call-graph/README.md": "71c9201f11260d9184deb22788d2d70337075e3fab67c1b982ab392e6f128ba2",
-    "adapters/stdlib/call-graph/call_graph.py": "9a40923e5290c3ec814c944b9303b728347092be1a01979006c89f801b950815"
+    "adapters/stdlib/call-graph/call_graph.py": "9a40923e5290c3ec814c944b9303b728347092be1a01979006c89f801b950815",
+    "adapters/stdlib/hook-pin/README.md": "bc76289ffba671a847552c73ce07eafc032d1163779dfbf86c1febbd4171fc98",
+    "adapters/stdlib/hook-pin/hook_pin.py": "762ac18c100919300656eda4f26d8a392641a230481c35aee7cf9f3d608ff973"
   }
 }
