@@ -21,11 +21,13 @@ gets each module's clean copy and plants.json; no code of LIB is in rat.
 `run` gives each plant to `rat fix`, in a copy of its own with a new box,
 answering y: what fails, the one function, the steps. It says per plant
 how it went (fixed, and whether the line came back as it was; by the book,
-code, a starter shape or the model; how many model calls) and writes
+code, a starter shape, a one-token change or the model; how many model calls) and writes
 DIR/results-MODEL.json. With `--model-only` the model is asked alone, so a
 plant that a starter shape undoes doesn't count for the model. With
-`--code-only` no model is asked: the book, code's own fix and the starter
-shapes alone, written to DIR/results-code-only.json.
+`--code-only` no model is asked: the book, code's own fix, the starter
+shapes and the one-token changes alone, written to
+DIR/results-code-only.json. Every plant is one token, so a one-token change
+undoes any plant whose function is reached.
 
 `--part K/N` runs only the Kth of N parts, so a long run can go in pieces
 that each end before a time limit; each part writes
@@ -320,12 +322,13 @@ def run(o: dict) -> int:
         (work / "fix.txt").write_text(out, encoding="utf-8")
         ok, _ = tests_pass(work / "repo", p["module"], python)
         by = re.findall(
-            r"no model was asked: (a kept fix|code's own fix|a fix most people make)",
+            r"no model was asked: (a kept fix|code's own fix|a fix most people make|a one-token change)",
             out,
         )
         how = ("not located" if "lands in no function" in out else
                "starter shape" if by and by[0] == "a fix most people make" else
-               "book" if by and by[0] == "a kept fix" else "code" if by else
+               "book" if by and by[0] == "a kept fix" else
+               "one-token change" if by and by[0] == "a one-token change" else "code" if by else
                "unknown" if ok and "--code-only" in o else "model" if ok else "none")  # fmt: skip
         r = {"id": p["id"], "fix": p["fix"], "starter": p["starter"], "fixed": ok,
              "restored": src.read_text(encoding="utf-8") == clean, "by": how,

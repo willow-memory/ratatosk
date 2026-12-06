@@ -1162,3 +1162,29 @@ def test_a_wrong_value_from_a_function_that_returned_is_found_down_the_graph(tmp
         or "return len(s)\n" in (r / "text.py").read_text()
     ), got.stdout
     assert "suspects" not in got.stdout, "found before the suspects are run"
+
+
+def test_a_one_token_change_no_shape_has_is_tried_with_no_model(tmp_path):
+    """colorsys' `4.0+gc-rc`, planted as `-`: `- to +` was made 12 times,
+    too few for a starter shape, and a 3B model never wrote it."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "hue.py").write_text(
+        "def hue(r, g, b):\n    if r > g:\n        return 2.0 * r - g\n"
+        "    return 4.0 - g - r\n"
+    )
+    (r / "test_hue.py").write_text(
+        "from hue import hue\n\n\ndef test_hue():\n    assert hue(1, 2, 3) == 5.0\n"
+        "    assert hue(3, 2, 1) == 4.0\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--repo", r, "--code-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "swap   `return 4.0 - g - r` to `return 4.0 + g - r`: passes" in got.stdout
+    assert "no model was asked: a one-token change passes" in got.stdout
+    assert "return 4.0 + g - r" in (r / "hue.py").read_text()
