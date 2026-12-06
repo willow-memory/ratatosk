@@ -293,7 +293,11 @@ code is in rat.
 Every plant is one token, so the one-token changes undo any plant whose
 function `rat fix` reaches: since they came in, `--code-only` measures
 finding the function more than fixing it. A bug that takes more than a
-token is the model's, and these plants don't measure that.
+token is the model's, and these plants don't measure that. `make --set
+statements` plants those: a fix of one statement undone, by PySStuBs'
+patterns (an argument dropped, a look-alike name, another variable or
+`self` attribute, a call taken off an expression, a method call or an `and`
+dropped, two arguments swapped), so a token's change undoes none of them.
 
 A run of every plant takes hours. `--part K/N` runs one of N parts, so each
 ends before a limit on how long a job may run; Willow's test-shards cuts
