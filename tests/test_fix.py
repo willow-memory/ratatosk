@@ -303,6 +303,38 @@ def test_a_module_the_test_runs_in_a_process_of_its_own_is_found(tmp_path):
     assert "    if args:\n" in (r / "shout.py").read_text()
 
 
+def test_a_try_that_leaves_its_own_test_failing_runs_no_other_test(tmp_path):
+    """sched: a slow test file, and twenty-odd tries at the function; each
+    that leaves the task's own test failing is known in that test's time."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "rate.py").write_text(
+        "def rate(a, b, c):\n    if a and b:\n        return 1 + c\n    return 0\n"
+    )
+    log = tmp_path / "ran.txt"
+    (r / "test_rate.py").write_text(
+        "from rate import rate\n\n\ndef test_rate():\n    assert rate(True, False, 1) == 2\n\n\n"
+        f"def test_other():\n    open({str(log)!r}, 'a').write('ran\\n')\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--repo", r, "--code-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "a or b" in (r / "rate.py").read_text()
+    tries = got.stdout.count("  shape  ")
+    assert tries > 2
+    # the first run, what fails before, the try that passes, the last run
+    assert len(log.read_text().splitlines()) <= 4 < tries
+
+
 def test_a_failure_no_trail_places_goes_to_the_suspects(tmp_path, server):
     """The assert names only the test; the tests that ran a function and
     failed, against the ones that passed, say where to look."""

@@ -533,26 +533,20 @@ class Fix:
         self.swept: set = set()  # (file, first line) of each function the sweep tried
         self.limit: int | None = None  # hook-checks' limit, once the tests hung
 
-    def checks(self, rel: str) -> tuple[bool, str]:
+    def checks(self, rel: str, first: list[str] | None = None) -> tuple[bool, str]:
+        """hook-checks on REL; FIRST, tests run alone before the rest."""
         py = ["--python", self.s.python] if self.s.python else []
         lim = ["--timeout", str(self.limit)] if self.limit else []
-        got = self.s.rt.willow(
-            HOOK_CHECKS,
-            "check",
-            "--repo",
-            self.s.repo,
-            *py,
-            *lim,
-            rel,
-            root=self.s.root,
-        )
+        ids = [a for i in first or [] for a in ("--first", i)]
+        got = self.s.rt.willow(HOOK_CHECKS, "check", "--repo", self.s.repo, *py, *lim, *ids,
+                               rel, root=self.s.root)  # fmt: skip
         return got.returncode == 0, got.stdout.strip()
 
-    def judged(self, rel: str) -> tuple[bool, str]:
+    def judged(self, rel: str, first: list[str] | None = None) -> tuple[bool, str]:
         """hook-checks on REL; and when no test file imports REL itself (one
         reached only through another module), the tests the run was asked
         for, which reach it that way: never a pass for want of a test."""
-        ok, words = self.checks(rel)
+        ok, words = self.checks(rel, first)
         if not ok or NO_TEST not in words:
             return ok, words
         said, ok = [words], True
@@ -638,9 +632,16 @@ class Fix:
         fails that didn't before, fewer fail, and this task's test is not
         among them: another bug's test in the same file may still fail."""
         before = t.p.read_text(encoding="utf-8")
+        # this task's own failing test first: a try that leaves it failing
+        # fails in that test's time, not the whole file's
+        first = sorted(
+            i
+            for i in self.base
+            if t.test and i.endswith("::" + t.test.replace(".", "::"))
+        )
         try:
             written(t.p, t.put(code))
-            ok, words = self.judged(t.rel)
+            ok, words = self.judged(t.rel, first)
         finally:
             written(t.p, before)
         if ok or "doesn't compile" in words:
