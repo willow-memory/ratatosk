@@ -786,7 +786,9 @@ class Fix:
                        and span(f)[0] == g["line"]), None) if p and p.is_file() else None  # fmt: skip
             if fn is None or (p, span(fn)[0]) in done:
                 continue
-            t = Target(self.s.repo, p, fn, failure)
+            # the first failure is its task, as a trail's is: a try must
+            # make that test pass, and runs it first
+            t = Target(self.s.repo, p, fn, failure, first[0][0] if first else "")
             t.why = f"{t.name} is the next suspect"
             out.append(t)
             g["at"] = f"{t.name} in {t.rel}:{t.first}"

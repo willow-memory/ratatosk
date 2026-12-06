@@ -883,6 +883,35 @@ def test_a_bad_value_set_in_a_constructor_is_found_by_the_sweep(tmp_path, server
     assert len(server.sent) == 3, "only bump's runs: the sweep asked no model"
 
 
+def test_a_suspect_s_try_runs_the_first_failing_test_first(tmp_path):
+    """sched: no trail places it, so the suspects do, and each try at them
+    runs the whole slow file unless the first failure is its own test."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "count.py").write_text(
+        "class Counter:\n    def __init__(self):\n        self.n = None\n\n\n"
+        "def one():\n    return 1\n\n\ndef two():\n    return one() + 1\n\n\n"
+        "def three():\n    return two() + 1\n\n\ndef bump(c):\n    return c.n + three()\n"
+    )
+    log = tmp_path / "ran.txt"
+    (r / "test_count.py").write_text(
+        "from count import Counter, bump\n\n\ndef test_bump():\n    assert bump(Counter()) == 3\n\n\n"
+        f"def test_made():\n    open({str(log)!r}, 'a').write('ran\\n')\n    assert Counter() is not None\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--repo", r, "--code-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "task   __init__ in count.py:2" in got.stdout
+    tries = got.stdout.count("  shape  ")
+    runs = len(log.read_text().splitlines())
+    assert runs <= 5 < tries, (runs, tries)
+
+
 def test_two_constructors_of_one_name_are_two_suspects(tmp_path, server):
     """Box.__init__, which only the failing test ran, outranks
     Counter.__init__, whose None is the bug, and so do four others: the
