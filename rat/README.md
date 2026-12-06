@@ -202,6 +202,9 @@ the function, fixed. The rest is code:
   tried, each shape's first place before any shape's second and no shape at
   more than three; of a shape's places, those
   in the conditions that lead to the failing line first, then the nearest.
+- **Its own test first.** Each try runs the task's own failing test alone
+  first (hook-checks' `--first`), and the rest of the test file only when
+  it passes: most tries fail, and each is known in that test's time.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
   same file can still fail. Of the fixes that pass at a step, the one that
