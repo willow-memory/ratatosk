@@ -2,6 +2,7 @@
 fix` to find blind. Python 3.9+, standard library only.
 
     python plant.py make --lib LIB --to DIR --python PY [--modules A,B] [--each N] [--seed S]
+                         [--set tokens|statements]
     python plant.py run  --plants DIR --url URL --model NAME --python PY [--runs N] [--model-only]
                          [--part K/N [--left] [--past RESULTS.json ...]]
     python plant.py run  --plants DIR --code-only --python PY [--part K/N [--left] [--past RESULTS.json ...]]
@@ -17,6 +18,15 @@ human-written fixes in popular Python projects made, with how many times
 plant is kept only when the module's own tests, run by PY, fail on it; at
 most N a module (2 by default), each of a different fix where it can. DIR
 gets each module's clean copy and plants.json; no code of LIB is in rat.
+
+With `--set statements` the plants are bigger than a token: a fix of one
+statement, by PySStuBs' patterns, undone (an argument the fix added is
+dropped, a name it chose is swapped for its look-alike, the variable or
+`self` attribute it used is swapped for another of the function's, a call it
+put around an expression is taken off, a method call it added is dropped,
+an `and` it added to an `if` is dropped, two arguments it swapped are
+swapped back), counted by the pattern. No one-token change undoes these: they
+measure what the model adds once the tokens are code's.
 
 `run` gives each plant to `rat fix`, in a copy of its own with a new box,
 answering y: what fails, the one function, the steps. It says per plant
@@ -149,6 +159,157 @@ def plants(code: str) -> list[dict]:
     return out
 
 
+#: statement plants: (the fix that undoes it, how many human fixes made it),
+#: from PySStuBs' patterns, counted by the pattern
+PATTERNS = {"args": ("Same Function More Args", 9958),
+            "name": ("Wrong Method/Function Name", 9092),
+            "ident": ("Change Identifier Used", 8973),
+            "around": ("Add Function Around Expression", 6363),
+            "attr": ("Change Attribute Used", 5229),
+            "method": ("Add Method Call", 3338),
+            "if": ("More Specific If", 2443),
+            "swap": ("Same Function Swap Args", 336)}  # fmt: skip
+#: names a fix changes one for the other, either way
+LOOKALIKE = [("min", "max"), ("append", "extend"), ("startswith", "endswith"),
+             ("lstrip", "rstrip"), ("find", "rfind"), ("index", "rindex"),
+             ("split", "rsplit"), ("upper", "lower"), ("floor", "ceil"),
+             ("any", "all"), ("remove", "discard"), ("keys", "values"),
+             ("isinstance", "issubclass"), ("insert", "append")]  # fmt: skip
+#: a call the fix put around an expression: planted as the expression alone
+AROUND = {"int", "str", "float", "len", "list", "tuple", "abs", "bool", "sorted",
+          "set", "round", "repr", "bytes"}  # fmt: skip
+#: a method with no arguments the fix added: planted as what it was called on
+METHODS = {"strip", "lower", "upper", "copy", "rstrip", "lstrip", "items",
+           "keys", "values"}  # fmt: skip
+
+
+def statements(code: str) -> list[dict]:
+    """Every place a statement fix can be undone inside a function: the
+    plant's offsets, what it puts there, and the pattern of the fix it
+    undoes. Each plant still compiles."""
+    lines = code.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+
+    def at(row: int, col: int) -> int:  # ast's columns count UTF-8 bytes
+        return starts[row - 1] + len(
+            lines[row - 1].encode("utf-8")[:col].decode("utf-8")
+        )
+
+    def a(n) -> int:
+        return at(n.lineno, n.col_offset)
+
+    def b(n) -> int:
+        return at(n.end_lineno, n.end_col_offset)
+
+    swap = {x: y for p in LOOKALIKE for x, y in (p, p[::-1])}
+    out: list[dict] = []
+
+    def add(fn, start: int, end: int, bug: str, kind: str) -> None:
+        new = code[:start] + bug + code[end:]
+        if new == code:
+            return
+        try:
+            compile(new, "<plant>", "exec")
+        except SyntaxError:
+            return
+        fix, count = PATTERNS[kind]
+        out.append({"start": start, "end": end, "bug": bug, "fix": fix, "count": count,
+                    "function": fn.name, "starter": False})  # fmt: skip
+
+    tree = ast.parse(code)
+    classes = {}
+    for c in ast.walk(tree):
+        if isinstance(c, ast.ClassDef):
+            got = sorted({n.attr for n in ast.walk(c) if isinstance(n, ast.Attribute)
+                          and isinstance(n.value, ast.Name) and n.value.id == "self"
+                          and isinstance(n.ctx, ast.Store)})  # fmt: skip
+            for f in c.body:
+                classes[id(f)] = got
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        params = [
+            x.arg for x in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs
+        ]
+        stored = [n.id for n in ast.walk(fn) if isinstance(n, ast.Name)
+                  and isinstance(n.ctx, ast.Store)]  # fmt: skip
+        mine = sorted(set(params + stored) - {"self", "cls"})
+        attrs = classes.get(id(fn), [])
+        body = [s for s in fn.body]
+        for n in (x for s in body for x in ast.walk(s)):
+            if (
+                isinstance(n, ast.Name)
+                and isinstance(n.ctx, ast.Load)
+                and n.id in mine
+                and len(mine) > 1
+            ):
+                other = mine[(mine.index(n.id) + 1) % len(mine)]
+                add(fn, a(n), b(n), other, "ident")
+            elif (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load)
+                  and isinstance(n.value, ast.Name) and n.value.id == "self"
+                  and n.attr in attrs and len(attrs) > 1):  # fmt: skip
+                other = attrs[(attrs.index(n.attr) + 1) % len(attrs)]
+                add(fn, b(n.value) + 1, b(n), other, "attr")
+            elif isinstance(n, ast.If) or isinstance(n, ast.While):
+                t = n.test
+                if isinstance(t, ast.BoolOp) and isinstance(t.op, ast.And):
+                    add(fn, b(t.values[-2]), b(t.values[-1]), "", "if")
+            if not isinstance(n, ast.Call):
+                continue
+            f, args = n.func, n.args
+            name = (
+                f.id
+                if isinstance(f, ast.Name)
+                else f.attr
+                if isinstance(f, ast.Attribute)
+                else None
+            )
+            if name in swap:
+                s = a(f) if isinstance(f, ast.Name) else b(f.value) + 1
+                add(fn, s, b(f), swap[name], "name")
+            starred = any(isinstance(x, ast.Starred) for x in args)
+            if (
+                isinstance(f, ast.Name)
+                and f.id in AROUND
+                and len(args) == 1
+                and not n.keywords
+                and not starred
+            ):
+                add(fn, a(n), b(n), code[a(args[0]) : b(args[0])], "around")
+            if (
+                isinstance(f, ast.Attribute)
+                and f.attr in METHODS
+                and not args
+                and not n.keywords
+            ):
+                add(fn, b(f.value), b(n), "", "method")
+            every = sorted(list(args) + list(n.keywords), key=a)
+            if (
+                len(every) >= 2
+                and not starred
+                and not any(k.arg is None for k in n.keywords)
+            ):
+                add(fn, b(every[-2]), b(every[-1]), "", "args")
+            if len(args) >= 2 and not starred:
+                x, y = args[0], args[1]
+                between = code[b(x) : a(y)]
+                add(
+                    fn,
+                    a(x),
+                    b(y),
+                    code[a(y) : b(y)] + between + code[a(x) : b(x)],
+                    "swap",
+                )
+    seen: set = set()
+    return [
+        p
+        for p in out
+        if (k := (p["start"], p["end"], p["bug"])) not in seen and not seen.add(k)
+    ]
+
+
 def planted(code: str, p: dict) -> str:
     return code[: p["start"]] + p["bug"] + code[p["end"] :]
 
@@ -198,7 +359,7 @@ def make(o: dict) -> int:
             print(f"{m}: its tests don't pass untouched ({last}); left out")
             continue
         code = (r / f"{m}.py").read_text(encoding="utf-8")
-        found = plants(code)
+        found = statements(code) if o.get("--set") == "statements" else plants(code)
         rng.shuffle(found)
         used, tried, mine = set(), 0, []
         for p in found:  # in the shuffled order, one plant a fix
@@ -382,7 +543,7 @@ def total(o: dict) -> int:
 
 
 def main(argv: list[str]) -> int:
-    verbs = {"make": ({"--lib", "--to", "--python"}, {"--modules", "--each", "--seed"}),
+    verbs = {"make": ({"--lib", "--to", "--python"}, {"--modules", "--each", "--seed", "--set"}),
              "run": ({"--plants", "--url", "--model", "--python"}, {"--runs", "--part"}),
              "sum": ({"--plants", "--model"}, set())}  # fmt: skip
     if not argv or argv[0] not in verbs:
@@ -412,6 +573,7 @@ def main(argv: list[str]) -> int:
         and not part_of(o["--part"])
         or "--past" in o
         and ("--part" not in o or "" in o["--past"])
+        or o.get("--set", "tokens") not in ("tokens", "statements")
     )
     if "--code-only" in o:  # no model: none named, and not alone as well
         need = need - {"--url", "--model"}

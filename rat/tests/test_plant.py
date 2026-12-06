@@ -155,3 +155,48 @@ def test_what_is_left_goes_on_in_parts_of_its_own(tmp_path, capsys):
     assert "part 2/2: 0 plants" in capsys.readouterr().out
     assert json.loads((tmp_path / "results-m-left1-part-2-of-2.json").read_text()) == []
     assert plant.main(run) == 2  # --left is of parts only
+
+
+STMT = """class Box:
+    def __init__(self, w, h):
+        self.w = w
+        self.h = h
+
+    def area(self, pad):
+        if self.w and self.h:
+            return max(self.w, pad) * int(self.h + pad)
+        return round(pad, 2)
+
+    def name(self, s):
+        return s.lower().startswith("b")
+"""
+
+
+def test_a_statement_plant_undoes_a_fix_of_one_statement():
+    ps = plant.statements(STMT)
+    by = {}
+    for p in ps:
+        by.setdefault(p["fix"], []).append(plant.planted(STMT, p))
+    assert any("        if self.w:\n" in c for c in by["More Specific If"])
+    assert any("max(self.w) *" in c for c in by["Same Function More Args"])
+    assert any("max(pad, self.w)" in c for c in by["Same Function Swap Args"])
+    assert any("min(self.w, pad)" in c for c in by["Wrong Method/Function Name"])
+    assert any("s.lower().endswith" in c for c in by["Wrong Method/Function Name"])
+    assert any("* (self.h + pad)" in c or "* self.h + pad" in c
+               for c in by["Add Function Around Expression"])  # fmt: skip
+    assert any("return s.startswith" in c for c in by["Add Method Call"])
+    assert any("max(self.h, pad)" in c for c in by["Change Attribute Used"])
+    assert any("round(self, 2)" not in c and "round(s, 2)" not in c
+               for c in by["Change Identifier Used"])  # fmt: skip
+    for p in ps:
+        compile(plant.planted(STMT, p), "<plant>", "exec")
+        assert p["function"] in ("area", "name", "__init__") and not p["starter"]
+
+
+def test_a_keyword_argument_is_dropped_whole_and_a_plant_outside_a_function_never():
+    code = "X = g(1, 2)\n\n\ndef f(a, b):\n    return g(a, b=1)\n"
+    got = sorted(plant.planted(code, p) for p in plant.statements(code))
+    assert got == [
+        code.replace("g(a, b=1)", "g(a)"),
+        code.replace("g(a, b=1)", "g(b, b=1)"),
+    ]
