@@ -68,10 +68,12 @@ import ast
 import difflib
 import json
 import keyword
+import math
 import re
 import sys
 import tempfile
 import textwrap
+import time
 import urllib.request
 from pathlib import Path
 
@@ -99,6 +101,10 @@ STUCK = 20
 #: hook-checks' limit on each try once the tests have hung: a try that hangs
 #: as the bug did fails in this, not in hook-checks' own 120 seconds
 HUNG_LIMIT = 30
+# a try's tests may run TIMES as long as the first run of them took, not less
+# than FLOOR seconds nor more than hook-checks' own limit: a try that makes
+# them hang is stopped in about the time they take, not in two minutes
+TIMES, FLOOR, CEILING = 10, 10, 120
 #: a stack faulthandler prints: `  File "PATH", line N in NAME`
 DUMPED = re.compile(r'^\s+File "([^"]+\.py)", line (\d+) in (\w+)$')
 SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
@@ -599,18 +605,24 @@ class Fix:
         """(how many tests fail, what failed) over the tests asked for. A
         run that failed naming no test (one that never ended) counts as one,
         with the stack it was stuck in."""
-        said, n = [], 0
+        said, n, slowest, hung = [], 0, 0.0, False
         for rel in self.tests:
+            began = time.monotonic()
             ok, words = self.checks(rel)
+            slowest = max(slowest, time.monotonic() - began)
             if not ok:
                 k = sum(
                     1 for s in words.splitlines() if s.startswith(("FAILED ", "ERROR "))
                 )
                 if not k and HUNG in words:
                     words += "\n" + self.stuck(rel)
-                    self.limit = HUNG_LIMIT
+                    hung = True
                 said.append(words)
                 n += max(k, 1)
+        if hung or self.limit == HUNG_LIMIT:
+            self.limit = HUNG_LIMIT
+        else:
+            self.limit = min(CEILING, max(FLOOR, math.ceil(TIMES * slowest)))
         return n, "\n".join(said)
 
     def stuck(self, rel: str) -> str:

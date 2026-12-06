@@ -183,7 +183,9 @@ the function, fixed. The rest is code:
   which is the trail: an `i = i + 0` loop lands in its own function, as a
   `TimeoutError`, a kind fix-book's shapes are tried on. Each try from then
   on is given 30 seconds, not hook-checks' 120, so the tries that hang as the
-  bug did don't take the whole run.
+  bug did don't take the whole run. Tests that never hung give each try ten
+  times as long as their first run took, at least 10 seconds and at most
+  120: a try that makes them hang is stopped in about the time they take.
 - **Code gives it what it needs to read.** With the function come the
   functions it calls from the repository, and the module-level names those
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,

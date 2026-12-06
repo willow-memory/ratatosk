@@ -1110,3 +1110,24 @@ def test_a_suspect_s_try_that_fixes_another_failing_test_is_judged_by_the_file(
     )[1]
     ok, _, _ = f.tested(t, "def g():\n    return 3\n")
     assert not ok and asked == [["t.py::test_a", "t.py::test_b"]]
+
+
+def test_a_try_s_tests_are_given_ten_times_the_first_run_s_time(monkeypatch):
+    """sched: its tests take a tenth of a second, and a try that made them
+    hang waited out hook-checks' two minutes."""
+    import time as clock
+    from types import SimpleNamespace
+
+    import fix as fixpy
+
+    f = fixpy.Fix.__new__(fixpy.Fix)
+    f.s, f.tests, f.limit = SimpleNamespace(), ["t.py"], None
+    f.checks = lambda rel: (clock.sleep(0.2), (False, "FAILED t.py::test_a - x"))[1]
+    f.failing()
+    assert f.limit == fixpy.FLOOR, "never less than FLOOR"
+    monkeypatch.setattr(fixpy, "TIMES", 100)
+    f.failing()
+    assert 20 <= f.limit < 40
+    monkeypatch.setattr(fixpy, "TIMES", 10_000)
+    f.failing()
+    assert f.limit == fixpy.CEILING, "never more than hook-checks' own"
