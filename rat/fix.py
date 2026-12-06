@@ -530,6 +530,9 @@ class Fix:
             (s.model, lambda text, run: post(s.url, s.model, text, run), runs)
         ]  # fmt: skip
         self.base: set[str] = set()
+        self.bases: dict[
+            str, set[str]
+        ] = {}  # what fails before, by file, till a fix is written
         self.swept: set = set()  # (file, first line) of each function the sweep tried
         self.limit: int | None = None  # hook-checks' limit, once the tests hung
 
@@ -672,7 +675,11 @@ class Fix:
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
         self.unfixed = False  # set when no try passed, not when you said no
-        self.base = failed_ids(self.judged(t.rel)[1])  # what fails before any try
+        # what fails before any try: the same for every function of a file
+        # till a fix is written, so run once a file
+        if t.rel not in self.bases:
+            self.bases[t.rel] = failed_ids(self.judged(t.rel)[1])
+        self.base = self.bases[t.rel]
         # the fixes no model is needed for, unless the sweep tried them here
         code_only = not self.model_only and t.key not in self.swept
         found = self.book(t) if code_only else []
@@ -751,6 +758,7 @@ class Fix:
         was = textwrap.dedent(t.source())
         chosen = next(c for c, ok, _ in got if ok and t.put(c) == after)
         written(t.p, after)
+        self.bases.clear()
         if not booked:
             self.keep(t, was, textwrap.dedent(chosen))
         return True
