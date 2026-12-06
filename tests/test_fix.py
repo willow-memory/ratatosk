@@ -1043,3 +1043,70 @@ def test_a_try_the_same_size_in_the_same_second_is_tested_as_itself(tmp_path):
         subprocess.run(run, cwd=tmp_path, capture_output=True, text=True).stdout
         == "2\n"
     )
+
+
+def test_spawned_takes_only_a_module_a_process_is_started_with(tmp_path):
+    """review: '.py' alone crashed it, and a file a test only reads was
+    taken for one it runs."""
+    import fix as fixpy
+
+    r = tmp_path
+    (r / "setup.py").write_text("def main():\n    pass\n")
+    (r / "tool.py").write_text(
+        "def main():\n    pass\n\n\nif __name__ == '__main__':\n    main()\n"
+    )
+    (r / "test_t.py").write_text(
+        "import subprocess, sys\n\n\ndef test_t():\n"
+        "    assert all(f.endswith('.py') for f in ['a.py'])\n"
+        "    open('setup.py').read()\n"
+        "    subprocess.run([sys.executable, 'tool.py'])\n    assert 0\n"
+    )
+    said = "____ test_t ____\nE   assert 0\nFAILED test_t.py::test_t - assert 0\n"
+    got = fixpy.spawned(r, said)
+    assert [(t.rel, t.name) for t in got] == [("tool.py", "main")]
+
+
+def test_own_keeps_a_parameter_s_dots():
+    import fix as fixpy
+
+    assert fixpy.own("t.py::C::test_x[1.5]", "C.test_x[1.5]")
+    assert fixpy.own("t.py::test_x", "test_x")
+    assert not fixpy.own("t.py::test_xy", "test_x")
+
+
+def test_a_suspect_s_try_that_fixes_another_failing_test_is_judged_by_the_file(
+    tmp_path,
+):
+    """review: two bugs, two failing tests; a suspect's right fix makes
+    test_b pass and leaves test_a failing. Run first, test_a still fails,
+    so only the whole file says it fixed one and broke nothing."""
+    from types import SimpleNamespace
+
+    import fix as fixpy
+
+    (tmp_path / "g.py").write_text("def g():\n    return 1\n")
+    f = fixpy.Fix.__new__(fixpy.Fix)
+    f.s = SimpleNamespace(repo=tmp_path)
+    f.base = {"t.py::test_a", "t.py::test_b"}
+    asked = []
+
+    def judged(rel, first=None):
+        asked.append(first)
+        if first:  # the failing tests alone: test_b passes now
+            return False, "FAILED t.py::test_a - assert 0"
+        return False, "FAILED t.py::test_a - assert 0"
+
+    f.judged = judged
+    fn = fixpy.defs(tmp_path / "g.py")[0]
+    t = fixpy.Target(tmp_path, tmp_path / "g.py", fn, "E   assert 0")
+    ok, _, left = f.tested(t, "def g():\n    return 2\n")
+    assert ok and left == 1
+    assert asked == [["t.py::test_a", "t.py::test_b"], None]
+    # every test that failed before still fails: no second run
+    asked.clear()
+    f.judged = lambda rel, first=None: (
+        asked.append(first),
+        (False, "FAILED t.py::test_a - x\nFAILED t.py::test_b - x"),
+    )[1]
+    ok, _, _ = f.tested(t, "def g():\n    return 3\n")
+    assert not ok and asked == [["t.py::test_a", "t.py::test_b"]]

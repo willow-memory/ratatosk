@@ -326,7 +326,7 @@ def run(o: dict) -> int:
         how = ("not located" if "lands in no function" in out else
                "starter shape" if by and by[0] == "a fix most people make" else
                "book" if by and by[0] == "a kept fix" else "code" if by else
-               "model" if ok else "none")  # fmt: skip
+               "unknown" if ok and "--code-only" in o else "model" if ok else "none")  # fmt: skip
         r = {"id": p["id"], "fix": p["fix"], "starter": p["starter"], "fixed": ok,
              "restored": src.read_text(encoding="utf-8") == clean, "by": how,
              "model_calls": len(re.findall(r"^  run \d+ ", out, re.M)), "seconds": round(took, 1)}  # fmt: skip
