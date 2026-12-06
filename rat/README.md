@@ -204,7 +204,9 @@ the function, fixed. The rest is code:
   in the conditions that lead to the failing line first, then the nearest.
 - **Its own test first.** Each try runs the task's own failing test alone
   first (hook-checks' `--first`), and the rest of the test file only when
-  it passes: most tries fail, and each is known in that test's time.
+  it passes: most tries fail, and each is known in that test's time. A
+  suspect's own test is the first failure's. What fails before any try is
+  run once a file, till a fix is written.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
   same file can still fail. Of the fixes that pass at a step, the one that
