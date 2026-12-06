@@ -4,7 +4,9 @@ fix` to find blind. Python 3.9+, standard library only.
     python plant.py make --lib LIB --to DIR --python PY [--modules A,B] [--each N] [--seed S]
     python plant.py run  --plants DIR --url URL --model NAME --python PY [--runs N] [--model-only]
                          [--part K/N [--left] [--past RESULTS.json ...]]
+    python plant.py run  --plants DIR --code-only --python PY [--part K/N [--left] [--past RESULTS.json ...]]
     python plant.py sum  --plants DIR --model NAME [--model-only]
+    python plant.py sum  --plants DIR --code-only
 
 `make` takes modules of a Python standard library, LIB (an extracted
 CPython source's Lib folder: written by people, and each with its own
@@ -21,7 +23,9 @@ answering y: what fails, the one function, the steps. It says per plant
 how it went (fixed, and whether the line came back as it was; by the book,
 code, a starter shape or the model; how many model calls) and writes
 DIR/results-MODEL.json. With `--model-only` the model is asked alone, so a
-plant that a starter shape undoes doesn't count for the model.
+plant that a starter shape undoes doesn't count for the model. With
+`--code-only` no model is asked: the book, code's own fix and the starter
+shapes alone, written to DIR/results-code-only.json.
 
 `--part K/N` runs only the Kth of N parts, so a long run can go in pieces
 that each end before a time limit; each part writes
@@ -224,6 +228,8 @@ def make(o: dict) -> int:
 
 
 def results_name(o: dict) -> str:
+    if "--code-only" in o:
+        return "code-only"
     alone = "--model-only" in o
     return re.sub(r"[^\w.-]", "_", o["--model"]) + ("-model-only" if alone else "")
 
@@ -298,10 +304,12 @@ def run(o: dict) -> int:
                         "--pile", work / "repo"], capture_output=True, check=False)  # fmt: skip
         began = time.monotonic()
         try:
+            asked = (["--code-only"] if "--code-only" in o else
+                     ["--url", o["--url"], "--model", o["--model"], "--runs", o.get("--runs", "3"),
+                      *(["--model-only"] if alone else [])])  # fmt: skip
             got = subprocess.run(
-                [*rt, "fix", "--box", work / "box", "--url", o["--url"], "--model", o["--model"],
-                 "--repo", work / "repo", "--python", python, "--runs", o.get("--runs", "3"),
-                 *(["--model-only"] if alone else []), f"test/test_{p['module']}.py"],
+                [*rt, "fix", "--box", work / "box", "--repo", work / "repo", "--python", python,
+                 *asked, f"test/test_{p['module']}.py"],
                 input="y\n" * 12, capture_output=True, text=True, timeout=1800, check=False,
                 preexec_fn=capped,
             )  # fmt: skip
@@ -381,7 +389,7 @@ def main(argv: list[str]) -> int:
     o, it = {}, iter(argv[1:])
     for a in it:
         if (
-            a == "--model-only"
+            a in ("--model-only", "--code-only")
             and argv[0] in ("run", "sum")
             or a == "--left"
             and argv[0] == "run"
@@ -402,6 +410,9 @@ def main(argv: list[str]) -> int:
         or "--past" in o
         and ("--part" not in o or "" in o["--past"])
     )
+    if "--code-only" in o:  # no model: none named, and not alone as well
+        need = need - {"--url", "--model"}
+        bad = bad or bool({"--url", "--model", "--runs", "--model-only"} & set(o))
     if not need <= set(o) or "" in o.values() or bad:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

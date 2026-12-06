@@ -5,6 +5,7 @@ your y. The model is the stand-in server."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -226,6 +227,44 @@ def test_no_try_fixes_where_it_lands_so_up_the_trail_to_its_caller(tmp_path, ser
     assert "name.lower()" in (r / "paint.py").read_text()
     assert "book" not in out and "shape" not in out, "--model-only: the model alone"
     assert len(server.sent) == 6
+
+
+def test_code_only_walks_up_the_trail_with_no_model(tmp_path):
+    """getopt: the shape that fixes it is in the caller, and with no model
+    to ask at the callee, code only still walks up to it."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "paint.py").write_text(
+        "def lookup(table, key):\n    return table[key]\n\n\n"
+        'def colour(names):\n    return lookup({"red": 1}, names[1])\n'
+    )
+    (r / "test_paint.py").write_text(
+        'from paint import colour\n\n\ndef test_colour():\n    assert colour(["red", "x"]) == 1\n'
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+
+    def fix(*more):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+             "--repo", r, "--code-only", *more],
+            input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+        )  # fmt: skip
+
+    for more in (["--url", "http://127.0.0.1:9/v1", "--model", "m"], ["--model-only"],
+                 ["--runs", "2"]):  # fmt: skip
+        assert fix(*more).returncode == 2, more
+    got = fix()
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "code only" in out.splitlines()[0]
+    assert "up     no try fixed lookup; colour calls it" in out
+    assert "names[0]" in (r / "paint.py").read_text()
+    assert "run 1" not in out, "no model was asked"
 
 
 def test_a_failure_no_trail_places_goes_to_the_suspects(tmp_path, server):
@@ -854,3 +893,25 @@ def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monke
     # a run that failed for another reason, naming no test, still counts one
     f.checks = lambda rel: (False, "conftest.py doesn't import")
     assert f.failing() == (1, "conftest.py doesn't import")
+
+
+def test_a_try_the_same_size_in_the_same_second_is_tested_as_itself(tmp_path):
+    """base64: `and to or`, then `- 1 to 0`, each one character shorter, in
+    one second: Python ran the compiled copy of the first, and the right fix
+    failed."""
+    import fix as fixpy
+
+    m = tmp_path / "m.py"
+    run = [sys.executable, "-c", "import m; print(m.f())"]
+    fixpy.written(m, "def f():\n    return 1\n")
+    assert (
+        subprocess.run(run, cwd=tmp_path, capture_output=True, text=True).stdout
+        == "1\n"
+    )
+    st = m.stat()
+    fixpy.written(m, "def f():\n    return 2\n")
+    os.utime(m, ns=(st.st_atime_ns, st.st_mtime_ns))  # the same second, for sure
+    assert (
+        subprocess.run(run, cwd=tmp_path, capture_output=True, text=True).stdout
+        == "2\n"
+    )
