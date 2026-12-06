@@ -192,6 +192,13 @@ def failed_ids(words: str) -> set[str]:
     }
 
 
+def own(tid: str, test: str) -> bool:
+    """Whether the pytest id TID is the test TEST (Class.name or name, its
+    parameters kept as they are: `test_x[1.5]`)."""
+    name, bracket, params = test.partition("[")
+    return tid.endswith("::" + name.replace(".", "::") + bracket + params)
+
+
 def defs(p: Path) -> list[ast.FunctionDef]:
     try:
         tree = ast.parse(p.read_text(encoding="utf-8"))
@@ -307,7 +314,9 @@ def spawned(repo: Path, said: str) -> list[Target]:
         fns = [f for f in defs(tp) if f.name == want]
         for fn in fns:
             said_mods = []
-            for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+            for call in (
+                n for n in ast.walk(fn) if isinstance(n, ast.Call) and starts(n)
+            ):
                 flat = [e for a in call.args
                         for e in (a.elts if isinstance(a, (ast.List, ast.Tuple)) else [a])]  # fmt: skip
                 words = [a.value for a in flat
@@ -319,6 +328,8 @@ def spawned(repo: Path, said: str) -> list[Target]:
                     w[:-3].replace("/", ".") for w in words if w.endswith(".py")
                 ]
             for mod in dict.fromkeys(said_mods):
+                if not all(mod.split(".")):  # ".py" alone, "-m ''"
+                    continue
                 rel = Path(*mod.split("."))
                 for f in (repo / rel.with_suffix(".py"), repo / rel / "__main__.py"):
                     p = tools.inside(repo, f.relative_to(repo).as_posix())
@@ -334,8 +345,27 @@ def spawned(repo: Path, said: str) -> list[Target]:
     return uniq
 
 
+def starts(call: ast.Call) -> bool:
+    """Whether CALL looks like it starts a process: subprocess's and os's,
+    and test helpers named for one (spawn_python, assert_python_ok), or any
+    call given sys.executable."""
+    f = call.func
+    name = (
+        f.attr
+        if isinstance(f, ast.Attribute)
+        else f.id
+        if isinstance(f, ast.Name)
+        else ""
+    )
+    if any(w in name.lower() for w in ("popen", "run", "call", "check_output", "system",
+                                       "spawn", "exec", "python")):  # fmt: skip
+        return True
+    return "executable" in ast.dump(call)
+
+
 def main_of(p: Path):
-    """The function P's `if __name__ == "__main__":` calls, or its `main`."""
+    """The function P's `if __name__ == "__main__":` calls, or, in a
+    package's __main__.py, the one it calls at its top level."""
     try:
         tree = ast.parse(p.read_text(encoding="utf-8"))
     except (SyntaxError, ValueError, OSError, UnicodeDecodeError):
@@ -353,7 +383,12 @@ def main_of(p: Path):
             ):
                 if isinstance(c.func, ast.Name) and c.func.id in top:
                     return top[c.func.id]
-    return top.get("main")
+    if p.name == "__main__.py":
+        for c in (c for n in tree.body if isinstance(n, ast.Expr) for c in ast.walk(n)
+                  if isinstance(c, ast.Call)):  # fmt: skip
+            if isinstance(c.func, ast.Name) and c.func.id in top:
+                return top[c.func.id]
+    return None
 
 
 def defined(repo: Path, name: str):
@@ -635,25 +670,26 @@ class Fix:
         fails that didn't before, fewer fail, and this task's test is not
         among them: another bug's test in the same file may still fail."""
         before = t.p.read_text(encoding="utf-8")
-        # this task's own failing test first: a try that leaves it failing
-        # fails in that test's time, not the whole file's
-        first = sorted(
-            i
-            for i in self.base
-            if t.test and i.endswith("::" + t.test.replace(".", "::"))
-        )
+        # first, alone, the tests that decide most tries: this task's own
+        # (a try that leaves it failing fails), or, with none, every test
+        # that failed before (a try that leaves them all failing fails)
+        mine = sorted(i for i in self.base if own(i, t.test)) if t.test else []
+        first = mine or sorted(self.base)
         try:
             written(t.p, t.put(code))
             ok, words = self.judged(t.rel, first)
+            after = failed_ids(words)
+            if not ok and not mine and after and after < self.base:
+                # some passed that failed before: only the whole file says
+                # whether it fixed them without breaking another
+                ok, words = self.judged(t.rel)
+                after = failed_ids(words)
         finally:
             written(t.p, before)
         if ok or "doesn't compile" in words:
             return ok, words, 0
-        after = failed_ids(words)
-        mine = [
-            i for i in after if t.test and i.endswith("::" + t.test.replace(".", "::"))
-        ]
-        return bool(after) and after < self.base and not mine, words, len(after)
+        still = [i for i in after if t.test and own(i, t.test)]
+        return bool(after) and after < self.base and not still, words, len(after)
 
     def stage(
         self, t: Target, tries: list[tuple[str, str]]
@@ -786,9 +822,7 @@ class Fix:
                        and span(f)[0] == g["line"]), None) if p and p.is_file() else None  # fmt: skip
             if fn is None or (p, span(fn)[0]) in done:
                 continue
-            # the first failure is its task, as a trail's is: a try must
-            # make that test pass, and runs it first
-            t = Target(self.s.repo, p, fn, failure, first[0][0] if first else "")
+            t = Target(self.s.repo, p, fn, failure)
             t.why = f"{t.name} is the next suspect"
             out.append(t)
             g["at"] = f"{t.name} in {t.rel}:{t.first}"

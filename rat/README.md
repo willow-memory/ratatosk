@@ -175,8 +175,8 @@ the function, fixed. The rest is code:
   functions of one name in a file, a constructor in each class, are two.
 - **When the test runs a module in a process of its own** (`python -m
   NAME`, or `NAME.py`), and so no trail of the child's reaches the failure,
-  the task is what the module's `if __name__ == "__main__":` calls, or its
-  `main`.
+  the task is what the module's `if __name__ == "__main__":` calls (or a
+  package's `__main__.py`). Only a call that starts a process counts.
 - **A test that never ends fails.** hook-checks stops tests that run past
   its limit and names no failing test; that counts as a failure, and
   pytest's faulthandler, after 20 seconds, prints the stack it is stuck in,
@@ -205,8 +205,9 @@ the function, fixed. The rest is code:
 - **Its own test first.** Each try runs the task's own failing test alone
   first (hook-checks' `--first`), and the rest of the test file only when
   it passes: most tries fail, and each is known in that test's time. A
-  suspect's own test is the first failure's. What fails before any try is
-  run once a file, till a fix is written.
+  suspect has no own test, so every test that failed before runs first: a
+  try that leaves them all failing fails there. What fails before any try
+  is run once a file, till a fix is written.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
   same file can still fail. Of the fixes that pass at a step, the one that
