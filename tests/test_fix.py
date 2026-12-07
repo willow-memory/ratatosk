@@ -993,8 +993,9 @@ def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monke
     )
     monkeypatch.setattr(fix, "STUCK", 2)
     f = fix.Fix.__new__(fix.Fix)
-    f.s = SimpleNamespace(python=sys.executable, repo=r)
+    f.s = SimpleNamespace(python=sys.executable, repo=r, say=print)
     f.tests = ["test_spin.py"]
+    f.hung, f.ended, f.limit = False, 0.0, None
     f.checks = lambda rel: (
         False,
         f"{rel} failed:\nthe tests ran past 120 seconds and were stopped",
@@ -1019,6 +1020,14 @@ def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monke
     )
     fix.Fix.checks(f, "spin.py")
     assert sent[0][sent[0].index("--timeout") + 1] == str(fix.HUNG_LIMIT)
+    # that run ended at once: the next try's limit is HUNG_FLOOR, and a run
+    # that ran past it again doesn't lengthen it
+    assert f.limit == fix.HUNG_FLOOR
+    f.s.rt = SimpleNamespace(willow=lambda *a, **k: (
+        sent.append(a) or SimpleNamespace(returncode=1, stdout="the tests ran past 5 seconds")))  # fmt: skip
+    fix.Fix.checks(f, "spin.py")
+    assert sent[-1][sent[-1].index("--timeout") + 1] == str(fix.HUNG_FLOOR)
+    assert f.limit == fix.HUNG_FLOOR
     # a run that failed for another reason, naming no test, still counts one
     f.checks = lambda rel: (False, "conftest.py doesn't import")
     assert f.failing() == (1, "conftest.py doesn't import")
@@ -1122,7 +1131,7 @@ def test_a_try_s_tests_are_given_ten_times_the_first_run_s_time(monkeypatch):
     import fix as fixpy
 
     f = fixpy.Fix.__new__(fixpy.Fix)
-    f.s, f.tests, f.limit = SimpleNamespace(), ["t.py"], None
+    f.s, f.tests, f.limit, f.hung = SimpleNamespace(), ["t.py"], None, False
     f.checks = lambda rel: (clock.sleep(0.2), (False, "FAILED t.py::test_a - x"))[1]
     f.failing()
     assert f.limit == fixpy.FLOOR, "never less than FLOOR"
