@@ -127,6 +127,10 @@ STUCK = 20
 #: hook-checks' limit on each try once the tests have hung: a try that hangs
 #: as the bug did fails in this, not in hook-checks' own 120 seconds
 HUNG_LIMIT = 30
+#: once a try's tests end inside it, the limit is TIMES as long as the
+#: slowest that ended, not less than HUNG_FLOOR seconds: a try that loops as
+#: the bug did is stopped in about the time the tests take, not in thirty
+HUNG_FLOOR = 5
 # a try's tests may run TIMES as long as the first run of them took, not less
 # than FLOOR seconds nor more than hook-checks' own limit: a try that makes
 # them hang is stopped in about the time they take, not in two minutes
@@ -721,6 +725,8 @@ class Fix:
         ] = {}  # what fails before, by file, till a fix is written
         self.swept: set = set()  # (file, first line) of each function the sweep tried
         self.limit: int | None = None  # hook-checks' limit, once the tests hung
+        self.hung = False  # whether the tests hung before any try
+        self.ended = 0.0  # the slowest run of the tests that ended, once they hung
         self.graph: dict | None = None  # call-graph's, till a fix is written
 
     def checks(self, rel: str, first: list[str] | None = None) -> tuple[bool, str]:
@@ -728,8 +734,16 @@ class Fix:
         py = ["--python", self.s.python] if self.s.python else []
         lim = ["--timeout", str(self.limit)] if self.limit else []
         ids = [a for i in first or [] for a in ("--first", i)]
+        began = time.monotonic()
         got = self.s.rt.willow(HOOK_CHECKS, "check", "--repo", self.s.repo, *py, *lim, *ids,
                                rel, root=self.s.root)  # fmt: skip
+        if self.hung and HUNG not in got.stdout:
+            self.ended = max(self.ended, time.monotonic() - began)
+            limit = min(HUNG_LIMIT, max(HUNG_FLOOR, math.ceil(TIMES * self.ended)))
+            if limit != self.limit:
+                self.s.say(f"  limit  a try's tests may run {limit}s: they ended in "
+                           f"{self.ended:.1f}s, and a try that loops is stopped")  # fmt: skip
+                self.limit = limit
         return got.returncode == 0, got.stdout.strip()
 
     def judged(self, rel: str, first: list[str] | None = None) -> tuple[bool, str]:
@@ -765,9 +779,9 @@ class Fix:
                     hung = True
                 said.append(words)
                 n += max(k, 1)
-        if hung or self.limit == HUNG_LIMIT:
-            self.limit = HUNG_LIMIT
-        else:
+        if hung and not self.hung:
+            self.hung, self.limit = True, HUNG_LIMIT
+        elif not self.hung:
             self.limit = min(CEILING, max(FLOOR, math.ceil(TIMES * slowest)))
         return n, "\n".join(said)
 
