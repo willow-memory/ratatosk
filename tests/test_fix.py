@@ -1188,3 +1188,43 @@ def test_a_one_token_change_no_shape_has_is_tried_with_no_model(tmp_path):
     assert "swap   `return 4.0 - g - r` to `return 4.0 + g - r`: passes" in got.stdout
     assert "no model was asked: a one-token change passes" in got.stdout
     assert "return 4.0 + g - r" in (r / "hue.py").read_text()
+
+
+def test_a_change_of_one_statement_is_each_kind_and_compiles():
+    import fix as fx
+
+    code = "def area(self, pad, q):\n    return max(self.w, pad) * f(q, pad)\n"
+    got = [b for _, b, _ in fx.edits(code, ["h", "w"])]
+    assert got[:4] == ["return max(pad, self.w) * f(q, pad)",
+                       "return max(self.w, pad) * f(pad, q)",
+                       "return min(self.w, pad) * f(q, pad)",
+                       "return max(self.h, pad) * f(q, pad)"]  # fmt: skip
+    assert "return max(self.w, q) * f(q, pad)" in got
+    assert len(got) == 7, "self is no local name: self for pad, pad for self, are none"
+    assert fx.edits("x = 1\n") == [] and fx.edits("def f(:\n") == []
+
+
+def test_two_swapped_arguments_are_swapped_back_with_no_model(tmp_path):
+    """`elapsed(then, now)` with its arguments swapped, as fractions'
+    `a._richcmp(b, operator.le)` was planted: no token's change puts it back."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "span.py").write_text(
+        "def elapsed(start, end):\n    return end - start\n\n\n"
+        "def ago(now, then):\n    return elapsed(now, then)\n"
+    )
+    (r / "test_span.py").write_text(
+        "from span import ago\n\n\ndef test_ago():\n    assert ago(5, 2) == 3\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--pile", r).returncode == 0  # fmt: skip
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--repo", r, "--code-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "no model was asked: a change of one statement passes" in got.stdout, (
+        got.stdout
+    )
+    assert "return elapsed(then, now)" in (r / "span.py").read_text()

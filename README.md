@@ -223,6 +223,12 @@ the function, fixed. The rest is code:
   sixty a function, each tested, and no model asked. A fix too rare to be a
   shape (`-` to `+` was made 12 times) is still a token. A 3B model, given
   the same list to pick from by number, picked the first three every time.
+- **Then a change of one statement**: two arguments of a call swapped back,
+  a name for its look-alike (`min` for `max`, `startswith` for `endswith`),
+  a `self` attribute for another the class sets, a local name for another of
+  the function's; at most sixty a function, in that order, each compiled and
+  tested, and no model asked. On 27 plants of these kinds a 3B model fixed
+  the wrong name and seldom anything else, and never two swapped arguments.
 - **Its own test first.** Each try runs the task's own failing test alone
   first (hook-checks' `--first`), and the rest of the test file only when
   it passes: most tries fail, and each is known in that test's time. A
@@ -298,6 +304,10 @@ statements` plants those: a fix of one statement undone, by PySStuBs'
 patterns (an argument dropped, a look-alike name, another variable or
 `self` attribute, a call taken off an expression, a method call or an `and`
 dropped, two arguments swapped), so a token's change undoes none of them.
+`rat fix` now tries four of those kinds itself (arguments swapped, a
+look-alike name, another variable or attribute), so on them it measures
+finding the function, as the token plants do; what it can't put back (a
+dropped argument, call, method call or `and`) is still the model's.
 
 A run of every plant takes hours. `--part K/N` runs one of N parts, so each
 ends before a limit on how long a job may run; Willow's test-shards cuts
