@@ -32,6 +32,9 @@ answers with that function, fixed. Everything else is code:
 - **Then every one-token change** the shapes didn't make (an operator to
   its opposite, a comparison to its neighbour, and to or, True to False, a
   whole number one up or down), at most EVERY a function, each tested.
+- **Then a change of one statement**: two arguments of a call swapped, a
+  name for its look-alike (min for max), a `self` attribute for another the
+  class sets, a local name for another; at most STATEMENTS a function.
 - **Code's own fix next.** A missing key, name or attribute with exactly
   one near it is replaced by that one and tested; if that passes, no model
   is asked.
@@ -98,6 +101,15 @@ SWAPS = {"+": ("-",), "-": ("+",), "*": ("/",), "/": ("*", "//"), "//": ("/",),
          "<": (">", "<="), ">": ("<", ">="), "<=": (">=", "<"), ">=": ("<=", ">"),
          "==": ("!=",), "!=": ("==",), "and": ("or",), "or": ("and",),
          "True": ("False",), "False": ("True",)}  # fmt: skip
+#: the most changes of one statement tried on one function, after the
+#: one-token ones
+STATEMENTS = 60
+#: names people mix up, each tried for the other
+LOOKALIKE = [("min", "max"), ("append", "extend"), ("startswith", "endswith"),
+             ("lstrip", "rstrip"), ("find", "rfind"), ("index", "rindex"),
+             ("split", "rsplit"), ("upper", "lower"), ("floor", "ceil"),
+             ("any", "all"), ("remove", "discard"), ("keys", "values"),
+             ("isinstance", "issubclass"), ("insert", "append")]  # fmt: skip
 #: the most tasks one fix runs
 TASKS = 10
 UP = 2  # how far up the trail a task goes when no try fixes where it lands
@@ -472,6 +484,93 @@ def swaps(code: str) -> list[tuple[str, str, str]]:
     return out
 
 
+def edits(code: str, attrs: list[str] = ()) -> list[tuple[str, str, str]]:
+    """(the line, the line changed, the code changed) of each change of one
+    statement code can try: two arguments of a call swapped, a name for its
+    look-alike (min for max), a `self` attribute for another of ATTRS, a
+    local name for another of the function's. In that order, each still
+    compiling, the first function of CODE only."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    fn = next((n for n in tree.body
+               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))), None)  # fmt: skip
+    if fn is None:
+        return []
+    lines = code.splitlines(keepends=True)
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line))
+
+    def at(row: int, col: int) -> int:  # ast's columns count UTF-8 bytes
+        return starts[row - 1] + len(
+            lines[row - 1].encode("utf-8")[:col].decode("utf-8")
+        )
+
+    def a(n) -> int:
+        return at(n.lineno, n.col_offset)
+
+    def b(n) -> int:
+        return at(n.end_lineno, n.end_col_offset)
+
+    look = {x: y for p in LOOKALIKE for x, y in (p, p[::-1])}
+    args = fn.args
+    mine = sorted(({x.arg for x in args.posonlyargs + args.args + args.kwonlyargs}
+                   | {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)
+                      and isinstance(n.ctx, ast.Store)}) - {"self", "cls"})  # fmt: skip
+    kinds: dict[str, list[tuple[int, int, str]]] = {"args": [], "name": [], "attr": [], "ident": []}  # fmt: skip
+    for n in (x for st in fn.body for x in ast.walk(st)):
+        if isinstance(n, ast.Call):
+            f, xs = n.func, n.args
+            if not any(isinstance(x, ast.Starred) for x in xs):
+                for x, y in zip(xs, xs[1:]):
+                    kinds["args"].append((a(x), b(y), code[a(y):b(y)] + code[b(x):a(y)]
+                                          + code[a(x):b(x)]))  # fmt: skip
+            if isinstance(f, ast.Name) and f.id in look:
+                kinds["name"].append((a(f), b(f), look[f.id]))
+            elif isinstance(f, ast.Attribute) and f.attr in look:
+                kinds["name"].append((b(f) - len(f.attr), b(f), look[f.attr]))
+        elif (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load)
+              and isinstance(n.value, ast.Name) and n.value.id == "self"
+              and n.attr in attrs):  # fmt: skip
+            kinds["attr"] += [
+                (b(n) - len(n.attr), b(n), o) for o in attrs if o != n.attr
+            ]
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in mine:
+            kinds["ident"] += [(a(n), b(n), o) for o in mine if o != n.id]
+    out, seen = [], {code}
+    for start, end, new in (x for k in kinds.values() for x in k):
+        whole = code[:start] + new + code[end:]
+        if whole in seen:
+            continue
+        seen.add(whole)
+        try:
+            compile(whole, "<edit>", "exec")
+        except SyntaxError:
+            continue
+        r = code.count("\n", 0, start)
+        out.append((lines[r].strip(), whole.splitlines()[r].strip(), whole))
+    return out
+
+
+def attrs_of(p: Path, line: int) -> list[str]:
+    """The `self` attributes the class whose method starts at LINE sets."""
+    try:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+    except (SyntaxError, OSError, UnicodeDecodeError):
+        return []
+    for c in ast.walk(tree):
+        if isinstance(c, ast.ClassDef) and any(
+            isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)) and f.lineno == line
+            for f in c.body
+        ):
+            return sorted({n.attr for n in ast.walk(c) if isinstance(n, ast.Attribute)
+                           and isinstance(n.value, ast.Name) and n.value.id == "self"
+                           and isinstance(n.ctx, ast.Store)})  # fmt: skip
+    return []
+
+
 def names(node) -> set[str]:
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} | {
         n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)
@@ -789,13 +888,19 @@ class Fix:
         every = [(f"swap   `{a}` to `{b}`", c)
                  for a, b, c in swaps(textwrap.dedent(t.source()) + "\n")
                  if code_only and t.put(c) not in listed][:EVERY]  # fmt: skip
+        listed |= {t.put(c) for _, c in every}
+        stmts = [(f"edit   `{a}` to `{b}`", c)
+                 for a, b, c in (edits(textwrap.dedent(t.source()) + "\n",
+                                       attrs_of(t.p, t.line)) if code_only else [])
+                 if t.put(c) not in listed][:STATEMENTS]  # fmt: skip
         got: list[
             tuple[str, bool, int]
         ] = []  # (code, passes, how many tests still fail)
         booked = False
         for stage, why in ((kept, "a kept fix passes"), (own, "code's own fix passes"),
                            (shapes, "a fix most people make passes"),
-                           (every, "a one-token change passes")):  # fmt: skip
+                           (every, "a one-token change passes"),
+                           (stmts, "a change of one statement passes")):  # fmt: skip
             got = self.stage(t, stage)
             if got:
                 booked = stage is kept
