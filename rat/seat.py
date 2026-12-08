@@ -3,7 +3,7 @@ repository one action at a time, every change waiting on your yes.
 Python 3.9+.
 
     python runtime.py code --box BOX --url URL --model NAME [--to REPO] [--steps N]
-                           [--python PY]
+                           [--python PY] [--plan yes [--plan-url URL] [--plan-model NAME]]
 
 The box is one `start --mirror REPO` made: it reads a mirror of the
 repository kept beside it, brought current at each task (each file rat
@@ -37,8 +37,17 @@ What the pile does, so the model doesn't have to:
   numbers and keys in a file or a command's output are withheld.
 - **A file read again unchanged** isn't shown again: the model is told it
   has those lines, and to edit or be done.
-- **The same reply three times running, or the same action a fourth time in
-  a task**, ends the task, said.
+- **A loop is turned before it is ended.** A file asked for again
+  unchanged, or the same reply twice running, and the next reply's grammar
+  leaves that tool out, said. The same reply three times running, or the
+  same action a fourth time in a task, ends the task, said.
+
+With `--plan yes`, before any change the task's places are found by code,
+as the Forge finds them (each function, class and constant its words name,
+and the words that could name several), and a model writes the plan,
+free-form, which waits on your `y` like a change; what you allowed is sent
+with the task. It is the editing model unless `--plan-url` and
+`--plan-model` name another: a coder writes code, not plans.
 
 Edit, Write and Bash show you the change or the command and wait for your
 `y`; anything else is no, and the model is told. Search, Read and Glob only
@@ -47,10 +56,12 @@ read, inside the repository. Every path is the repository's.
 
 from __future__ import annotations
 
+import ast
 import difflib
 import json
 import re
 import sys
+import textwrap
 import urllib.error
 import urllib.request
 import uuid
@@ -119,10 +130,79 @@ Edit, Write and Bash wait for the person's yes; when they say no, don't ask agai
 "why" says in a few words why this is the next step. Paths are relative to the repository."""
 
 
-def shape() -> dict:
-    """The one action a reply is, as JSON schema: anyOf the seven."""
+PLAN = """Before any change is made, write the plan for the task: a short numbered list,
+each step the file and the function or name it changes, and what changes there, in a
+sentence. Use the places found. Where a word reaches several places, say which one
+you mean and why. Don't write code. Write the plan and nothing else."""
+
+#: words that reach a place in the code only when the task says them with
+#: more (the Forge's NOT_BY_NAME, for code): ordinary words of a task
+ORDINARY = frozenset(
+    """a all an and any as at be by call change check code do done each
+file find fix for from get if in is it keep line list main make model name new not of on
+one or read run say says set test tests the to use when with write""".split()
+)
+
+
+def rows_of(repo: Path) -> list[tuple[tuple[str, ...], str, str]]:
+    """The repository's places as the Forge's rows: (spellings, where,
+    reason) for each function, class and module-level CONSTANT of its own
+    code, its tests aside; a snake_case name is said with spaces too."""
     out = []
-    for t in TOOLS:
+    for p in sorted(repo.rglob("*.py")):
+        rel = p.relative_to(repo)
+        if SKIP & set(rel.parts) or is_test(rel):
+            continue
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        for n in ast.walk(tree):
+            names = []
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names = [n.name]
+                why = (ast.get_docstring(n) or "").split("\n")[0][:80]
+            elif isinstance(n, ast.Assign) and n in tree.body:
+                names = [
+                    t.id
+                    for t in n.targets
+                    if isinstance(t, ast.Name) and t.id.isupper()
+                ]
+                why = "a constant"
+            for name in names:
+                bare = name.strip("_").lower()
+                said = tuple(dict.fromkeys([bare, bare.replace("_", " ")]))
+                out.append((said, f"{rel.as_posix()}:{n.lineno} {name}", why))
+    return out
+
+
+def placed(task: str, rows) -> tuple[dict, dict]:
+    """(steps, forks) as the Forge plans: a word of the task that reaches one
+    place is a step, one that reaches several a fork; an ORDINARY word alone
+    reaches none."""
+    by: dict = {}
+    for said, where, _ in rows:
+        for w in said:
+            if w in ORDINARY or len(w) < 3:
+                continue
+            if re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", task, re.I):
+                by.setdefault(w, [])
+                if where not in by[w]:
+                    by[w].append(where)
+                break
+    # a longer spelling that hits says it better than its parts
+    for w in list(by):
+        if any(w != o and w in o for o in by):
+            del by[w]
+    return ({w: v[0] for w, v in by.items() if len(v) == 1},
+            {w: v for w, v in by.items() if len(v) > 1})  # fmt: skip
+
+
+def shape(only: tuple = TOOLS) -> dict:
+    """The one action a reply is, as JSON schema: anyOf the seven, or of
+    those in `only`."""
+    out = []
+    for t in only:
         props = {
             "why": {"type": "string"},
             "tool": {"type": "string", "enum": [t]},
@@ -134,18 +214,18 @@ def shape() -> dict:
     return {"anyOf": out}
 
 
-def formats() -> list[dict]:
+def formats(only: tuple = TOOLS) -> list[dict]:
     """response_format in the order tried (openai-compatible's): OpenAI's
     json_schema, then llama.cpp's own form."""
     return [
-        {"type": "json_schema", "json_schema": {"name": "action", "strict": True, "schema": shape()}},
-        {"type": "json_object", "schema": shape()},
+        {"type": "json_schema", "json_schema": {"name": "action", "strict": True, "schema": shape(only)}},
+        {"type": "json_object", "schema": shape(only)},
     ]  # fmt: skip
 
 
 def post(url: str, model: str, chat: list[dict], fmt: dict) -> str:
     body = {"model": model, "messages": chat, "temperature": 0, "seed": 0,
-            "max_tokens": MOST, "response_format": fmt}  # fmt: skip
+            "max_tokens": MOST, **({"response_format": fmt} if fmt else {})}  # fmt: skip
     req = urllib.request.Request(
         url.rstrip("/") + "/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -188,7 +268,7 @@ class Seat:
     and where the person's answers come from (`answer`, input by default)."""
 
     def __init__(self, repo, box, root, url, model, steps=25, answer=input, say=print,
-                 python=""):  # fmt: skip
+                 python="", plan=False):  # fmt: skip
         import runtime
 
         self.rt, self.repo, self.box, self.root = runtime, Path(repo).resolve(), Path(box).resolve(), root  # fmt: skip
@@ -196,10 +276,15 @@ class Seat:
         self.answer, self.say = answer, say
         self.session = uuid.uuid4().hex
         self.python = python  # the Python the repository's tests run under
+        # a plan written and allowed before any change: (url, model) of the
+        # model that writes it, which may be another than the one that edits
+        self.plan = (url, model) if plan is True else plan or None
+        self.the_plan = ""
         self.privacy = runtime.load(root, runtime.PRIVACY, "willow_privacy")
         self.withheld: dict = {}
         self.fmt = 0  # which of formats() this server takes
         self.first, self.step, self.seen_reads = "", 0, {}
+        self.reread = False  # the last Read was of lines the model already has
         self.stats: dict = {}  # each pinned file's (size, mtime, inode) and if it held
         self.pins: dict | None = None  # the hooks' pins you sealed, read once
 
@@ -433,6 +518,23 @@ class Seat:
         self.seen_reads[(str(p), 1)] = (p.read_bytes(), self.step)
         return "It is now:\n" + self.shown(tools.read(self.repo, path))
 
+    def missed(self, p: Path, path: str, old: str) -> str:
+        """An edit whose old isn't in the file: where that text is instead
+        (a small model copies a test's line as the code's), and the file as
+        it is, which counts as read, so the next step is an edit, not a Read;
+        a short file, Write whole."""
+        out = [f"old was not found in {path}."]
+        where = holding(self.repo, old, p)
+        if where:
+            out.append(f"That text is in {', '.join(where)}, not {path}: old must "
+                       f"be text of {path}, the file you are changing.")  # fmt: skip
+        out.append(self.now(p, path))
+        if len(p.read_text(encoding="utf-8").splitlines()) <= SHORT:
+            out.append(f"{path} is short: Write it whole, which needs no old.")
+        else:
+            out.append("Copy old from those lines exactly, spaces too.")
+        return "\n".join(out)
+
     # ── the person's yes ─────────────────────────────────────────────────
 
     def allowed(self, show: str) -> bool:
@@ -471,6 +573,7 @@ class Seat:
                 and last[0] == now
                 and self.step - last[1] < KEPT
             ):
+                self.reread = True
                 return (f"You read {a['path']} from line {start} a step or two ago, and it "
                         "hasn't changed: its lines are above. Edit it now, or Done.")  # fmt: skip
             blocked, _ = self.before("Read", {"file_path": str(p)})
@@ -486,6 +589,8 @@ class Seat:
                 "new_string": a["new"],
             }
             after, why = tools.edited(repo, a["path"], a["old"], a["new"])
+            if after is None and why.startswith("old was not found"):
+                return self.missed(p, a["path"], a["old"])
             if after is None:
                 return why
             blocked, notes = self.before("Edit", given)
@@ -532,9 +637,9 @@ class Seat:
 
     # ── a task ───────────────────────────────────────────────────────────
 
-    def ask(self, chat: list[dict]) -> str:
+    def ask(self, chat: list[dict], only: tuple = TOOLS) -> str:
         last = None
-        for i, fmt in enumerate(formats()[self.fmt :], self.fmt):
+        for i, fmt in enumerate(formats(only)[self.fmt :], self.fmt):
             try:
                 reply = post(self.url, self.model, chat, fmt)
                 self.fmt = i
@@ -546,11 +651,37 @@ class Seat:
                     raise
         raise last
 
+    def planned(self, task: str) -> str:
+        """The plan, before any change: the task's places found by code, as
+        the Forge finds them, then the model's plan, free-form; "" when you
+        said no to it."""
+        steps, forks = placed(task, rows_of(self.repo))
+        lines = [f"  {w}: {where}" for w, where in steps.items()]
+        lines += [f"  {w}: one of {', '.join(ws)}" for w, ws in forks.items()]
+        self.say(
+            f"  places {len(steps)} the task names, {len(forks)} that could be several"
+        )
+        found = ("Places the task's words name in the code:\n" + "\n".join(lines)
+                 if lines else "The task's words name no function or constant of the code.")  # fmt: skip
+        reply = post(*self.plan, [
+            {"role": "system", "content": PLAN},
+            {"role": "user", "content": f"{task}\n\n{found}\n\n{self.first}"}], None)  # fmt: skip
+        the_plan = self.shown(reply.strip())[:2000]
+        if not the_plan:
+            self.say("  the model wrote no plan; nothing was changed")
+            return ""
+        if not self.allowed("  plan\n" + textwrap.indent(the_plan, "    ")):
+            self.say("  not planned; nothing was changed")
+            return ""
+        return the_plan
+
     def chat(self, task: str, steps: list[tuple[str, str, str]]) -> list[dict]:
         """What the model is sent: the rule, the task with where the kernel
         found its words (never as a step of the model's own, which a small
         model copies), then its steps, the older a line each."""
         opening = f"{task}\n\n{self.first}"
+        if self.the_plan:
+            opening += f"\n\nThe plan, which the person allowed:\n{self.the_plan}"
         out = [
             {"role": "system", "content": RULE},
             {"role": "user", "content": opening},
@@ -575,12 +706,24 @@ class Seat:
                 )
             )
         self.first = self.look(task)
+        self.the_plan = ""
+        if self.plan:
+            try:
+                the_plan = self.planned(task)
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                self.say(
+                    f"  the planner didn't answer: {self.plan[0]} ({e.__class__.__name__})"
+                )
+                return 42
+            if not the_plan:
+                return 42
+            self.the_plan = the_plan
         steps: list[tuple[str, str, str]] = []
         asked: dict = {}
-        same = 0
+        same, only = 0, TOOLS
         for self.step in range(self.steps):
             try:
-                reply = self.ask(self.chat(task, steps))
+                reply = self.ask(self.chat(task, steps), only)
             except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
                 self.say(
                     f"  the model didn't answer: {self.url} ({e.__class__.__name__})"
@@ -608,8 +751,15 @@ class Seat:
                 self.say("  stopped: the model asked for the same action a fourth time")
                 return 42
             self.say(f"  {line_of(act)}")
+            self.reread = False
             seen = self.shown(self.act(act))
             steps.append((reply, line_of(act), seen))
+            # a loop starting: a file asked for again unchanged, or the same
+            # reply twice running; the next reply can't be that tool
+            only = TOOLS
+            if self.reread or same == 2:
+                only = tuple(x for x in TOOLS if x != act["tool"])
+                self.say(f"  next   not {act['tool']} again: one of {', '.join(only)}")
         self.say(f"  stopped after {self.steps} steps; nothing more was done")
         return 42
 
@@ -633,6 +783,33 @@ class Seat:
 
 IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\b|import\s+([\w.]+))", re.M)
 SKIP = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
+#: a file this short is better written whole than edited by a model that
+#: can't copy its text
+SHORT = 40
+
+
+def holding(repo: Path, text: str, but: Path, most: int = 3) -> list[str]:
+    """The repository's files, other than `but`, that hold `text`: at most
+    `most`, of the first 2,000 files under a megabyte."""
+    out, seen = [], 0
+    for q in sorted(repo.rglob("*")):
+        if seen >= 2000 or len(out) >= most:
+            break
+        rel = q.relative_to(repo)
+        if (
+            q == but
+            or not q.is_file()
+            or set(rel.parts) & SKIP
+            or rel.parts[0].startswith(".")
+        ):
+            continue
+        seen += 1
+        try:
+            if q.stat().st_size < 1_000_000 and text in q.read_text(encoding="utf-8"):
+                out.append(str(rel))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return out
 
 
 def imported(repo: Path, p: Path) -> list[Path]:
@@ -676,11 +853,11 @@ def main(argv: list[str]) -> int:
     import runtime
 
     o = runtime.options(
-        argv, {"--box", "--url", "--model", "--to", "--steps", "--python"}
-    )
-    usage = (
-        "code --box BOX --url URL --model NAME [--to REPO] [--steps N] [--python PY]"
-    )
+        argv, {"--box", "--url", "--model", "--to", "--steps", "--python", "--plan",
+               "--plan-url", "--plan-model"},
+    )  # fmt: skip
+    usage = ("code --box BOX --url URL --model NAME [--to REPO] [--steps N] [--python PY] "
+             "[--plan yes] [--plan-url URL] [--plan-model NAME]")  # fmt: skip
     if o is None or not {"--box", "--url", "--model"} <= set(o):
         return runtime.refuse(usage)
     if not o.get("--steps", "25").isdigit() or int(o.get("--steps", "25")) < 1:
@@ -695,8 +872,14 @@ def main(argv: list[str]) -> int:
     why = runtime.writable(box, repo)
     if why:
         return runtime.refuse(why)
-    if not runtime.on_this_machine(o["--url"]):
-        return runtime.refuse(f"{o['--url']} is not on this machine; nothing was sent")
+    if ("--plan-url" in o or "--plan-model" in o) and o.get("--plan") != "yes":
+        return runtime.refuse("--plan-url and --plan-model plan only with --plan yes")
+    plan = None
+    if o.get("--plan") == "yes":
+        plan = (o.get("--plan-url", o["--url"]), o.get("--plan-model", o["--model"]))
+    for url in {o["--url"], *(plan[:1] if plan else ())}:
+        if not runtime.on_this_machine(url):
+            return runtime.refuse(f"{url} is not on this machine; nothing was sent")
     try:
         root = runtime.pinned_root()
     except ValueError as e:
@@ -706,5 +889,5 @@ def main(argv: list[str]) -> int:
         )
         return runtime.PIN_FAILED
     seat = Seat(repo, box, root, o["--url"], o["--model"], int(o.get("--steps", "25")),
-                python=o.get("--python", ""))  # fmt: skip
+                python=o.get("--python", ""), plan=plan)  # fmt: skip
     return seat.sit()
