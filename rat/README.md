@@ -105,7 +105,7 @@ not shaped yet: Willow's in-process asks its own way.)
 
 ## Code with it
 
-    python runtime.py start --box ~/proj-box --key ~/rat-key --pile ~/proj
+    python runtime.py start --box ~/proj-box --key ~/rat-key --mirror ~/proj
     cd ~/proj
     python ~/rat/runtime.py code --box ~/proj-box \
         --url http://127.0.0.1:11434/v1 --model qwen2.5-coder:7b --python .venv/bin/python
@@ -115,6 +115,13 @@ machine works it one action at a time, Search, Read, Glob, Edit, Write,
 Bash or Done, until it says it is done. Each edit is shown to you as a
 diff, each new file as one, and each command as it will run, and nothing
 happens until you type `y`.
+
+The repository is what rat writes (`--to`, or the folder you are in), so it
+is never a box's pile: Willow's rule is that nothing changes an original.
+`start --mirror` lays the box on a mirror of the repository's text, kept
+beside it (`~/proj-box.rat/mirror`; no `.git`, no binary, nothing over a
+megabyte), brought current before each search. `code` and `fix` refuse a
+`--to` that is what a box reads, or holds it.
 
     > raise the retry limit to 5
       look   3 places hold its words
@@ -167,8 +174,8 @@ can sit here:
 
 ## Fix failing tests, one small task at a time
 
-    python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--runs N] [TEST ...]
-    python runtime.py fix --box BOX --code-only [--repo DIR] [TEST ...]
+    python runtime.py fix --box BOX --url URL --model NAME [--to REPO] [--runs N] [TEST ...]
+    python runtime.py fix --box BOX --code-only [--to REPO] [TEST ...]
 
 A small model isn't given a job and left to plan it. It is given one task:
 **THIS IS YOUR TASK. FIX THE BUG IN THIS CODE.**, the failure, and the one

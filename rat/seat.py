@@ -2,11 +2,13 @@
 repository one action at a time, every change waiting on your yes.
 Python 3.9+.
 
-    python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
+    python runtime.py code --box BOX --url URL --model NAME [--to REPO] [--steps N]
                            [--python PY]
 
-The box is one `start` made over the repository (`--pile REPO`); the
-repository is DIR, or the folder you are in. It reads tasks, one a line; an
+The box is one `start --mirror REPO` made: it reads a mirror of the
+repository kept beside it, brought current before each search, so the
+repository, which rat writes, is never its pile. The repository is REPO
+(`--to`), or the folder you are in. It reads tasks, one a line; an
 empty line, or the end of input, ends it.
 
 What the pile does, so the model doesn't have to:
@@ -206,6 +208,7 @@ class Seat:
         return self.privacy.scrub(text, self.withheld)
 
     def places(self, words: str) -> str:
+        self.rt.keep_mirror(self.box, self.repo)
         doc = self.rt.read(self.box, words)
         if doc["state"] == "refused":
             return tools.problem(
@@ -663,22 +666,25 @@ def main(argv: list[str]) -> int:
     import runtime
 
     o = runtime.options(
-        argv, {"--box", "--url", "--model", "--repo", "--steps", "--python"}
+        argv, {"--box", "--url", "--model", "--to", "--steps", "--python"}
     )
     usage = (
-        "code --box BOX --url URL --model NAME [--repo DIR] [--steps N] [--python PY]"
+        "code --box BOX --url URL --model NAME [--to REPO] [--steps N] [--python PY]"
     )
     if o is None or not {"--box", "--url", "--model"} <= set(o):
         return runtime.refuse(usage)
     if not o.get("--steps", "25").isdigit() or int(o.get("--steps", "25")) < 1:
         return runtime.refuse(usage)
-    box, repo = Path(o["--box"]).resolve(), Path(o.get("--repo", ".")).resolve()
+    box, repo = Path(o["--box"]).resolve(), Path(o.get("--to", ".")).resolve()
     if not (box / "kernel.json").is_file():
         return runtime.refuse(
-            f"{box} is not a box: start --box BOX --pile REPO makes one"
+            f"{box} is not a box: start --box BOX --mirror REPO makes one"
         )
     if not repo.is_dir():
         return runtime.refuse(f"{repo} is not a folder")
+    why = runtime.writable(box, repo)
+    if why:
+        return runtime.refuse(why)
     if not runtime.on_this_machine(o["--url"]):
         return runtime.refuse(f"{o['--url']} is not on this machine; nothing was sent")
     try:
