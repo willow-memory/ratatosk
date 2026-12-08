@@ -28,7 +28,9 @@ add-on's new file comes in by itself. `--add` pins another add-on (from
 adapters/stdlib, or adapters/deps when it needs a package), `--drop` lets one
 go. It refuses a checkout whose pinned files have changes not committed (so
 the pin always names bytes a commit holds), and an add-on the commit doesn't
-have; then it says what moved.
+have, and a pin missing an add-on that a pinned one loads by path (share
+loads privacy's code, coming-up renewals'), naming each to `--add`: a copy
+of the pinned files alone must run; then it says what moved.
 
 `follow` is the whole move in one: it fetches, repins at COMMIT (origin/main
 when none is named), makes its copy, and runs this repo's check on it (python check.py, with
@@ -58,6 +60,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -317,6 +320,24 @@ def of_add_on(tracked: list[str], name: str) -> tuple[str, list[str]]:
     return "", []
 
 
+#: an add-on reaching a sibling's code by path ("parents[1] / 'privacy'"):
+#: the sibling must be pinned too, or a copy of the pinned files alone fails
+REACH = re.compile(r"""(?:parents\[1\]|parent\.parent)\s*/\s*["']([\w-]+)["']""")
+
+
+def reached(root: Path, commit: str, have: list[str], tracked: list[str]) -> list[str]:  # fmt: skip
+    """Each add-on a pinned file reaches by path that the pin doesn't name,
+    as "FILE reaches NAME", in order."""
+    folders = {f.split("/")[2] for f in have if f.startswith("adapters/")}
+    out = []
+    for rel in (f for f in have if f.endswith(".py")):
+        text = git(root, "show", commit + ":" + rel).stdout
+        for name in dict.fromkeys(REACH.findall(text)):
+            if name not in folders and of_add_on(tracked, name)[1]:
+                out.append(f"{rel} reaches {name}")
+    return out
+
+
 def in_order(old: list[str], new: list[str]) -> list[str]:
     """NEW in the pin's own order: what it held stays where it was, and a new
     file goes after the last one of its folder, or at the end."""
@@ -363,6 +384,13 @@ def repin(root: Path, pin: Path = PIN, add: list[str] = (), drop: list[str] = ()
                 return 2, f"refused: Willow {commit[:12]} has no add-on {n}"
             have += got
             folders.append("adapters/%s/%s" % (kind, n))  # noqa: UP031
+    missed = reached(root, commit, have, tracked)
+    if missed:
+        names_ = sorted({m.rsplit(" ", 1)[1] for m in missed})
+        return 2, (
+            "refused: a pinned add-on reaches one the pin doesn't name (add it"
+            " with --add " + " --add ".join(names_) + "):\n" + "\n".join(missed)
+        )
     # what isn't committed in a pinned folder, new files too, its tests aside
     dirty = [
         line

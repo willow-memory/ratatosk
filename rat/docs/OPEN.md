@@ -19,10 +19,14 @@ with it. Each is a question for the owner before it is built.
 - **A pin can miss what an add-on reaches.** The first bundle failed:
   batch-ask's scan.py puts its sibling `todo` on its path, and the pin
   didn't name `todo`, which a full copy of Willow had hidden. It is pinned
-  now. Nothing finds such a reach before a bundle is run: repin could
-  follow each pinned file's `parents[1] / "NAME"`, or Willow's cards could
-  say what an add-on needs. The provider's and osier's pins may miss one
-  the same way.
+  now, and since 2026-12-08 `repin` refuses a pin missing an add-on a
+  pinned file reaches by `parents[1] / "NAME"` (or `parent.parent`),
+  naming each to `--add`. That found two more: osier's pin missed
+  `privacy` (share and openai-compatible load it) and the provider's
+  missed `renewals` (coming-up loads it); both are pinned now, on their
+  own branches. A reach written any other way (a name built at run time,
+  a card's command) still isn't followed; Willow's cards saying what an
+  add-on needs would be the whole answer.
 - **The plan (2026-12-08): rat becomes willow-ratatosk on PyPI.** The
   owner's word: archive what is on ratatosk's head now, move rat into it,
   and release. No one but the owner uses the old package, so nothing needs
