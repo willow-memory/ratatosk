@@ -107,3 +107,72 @@ def test_a_words_list_others_can_read_is_refused_and_nothing_left(tmp_path, note
     got = start(tmp_path, "--pile", notes, "--words", mine)
     assert got.returncode == 2 and "readable beyond its owner" in got.stderr
     assert sorted(p.name for p in tmp_path.iterdir()) == ["mine.txt", "notes"]
+
+
+def test_start_mirror_lays_the_box_on_a_mirror_of_the_repository(tmp_path):
+    r = tmp_path / "repo"
+    (r / "src").mkdir(parents=True)
+    (r / "src" / "net.py").write_text("RETRY_LIMIT = 3\n")
+    (r / ".git").mkdir()
+    (r / ".git" / "HEAD").write_text("ref: main\n")
+    (r / "logo.png").write_bytes(b"\x89PNG\0\0data")
+    (r / "big.txt").write_text("x" * 1_000_001)
+    got = start(tmp_path, "--mirror", r)
+    assert got.returncode == 0, got.stderr
+    assert f"it reads a mirror of {r}, beside it, so rat may write {r}" in got.stdout
+    m = tmp_path / "box.rat" / "mirror"
+    assert sorted(p.relative_to(m).as_posix() for p in m.rglob("*") if p.is_file()) == [
+        "src/net.py"
+    ], "text only: no .git, no binary, nothing too big"
+    doc = json.loads((tmp_path / "box" / "kernel.json").read_text())
+    assert doc["pile"] == str(m)
+    install = json.loads((tmp_path / "box.rat" / "install.json").read_text())
+    assert install["mirror_of"] == str(r)
+    got = rat("ask", "--box", tmp_path / "box", "retry", "limit")
+    assert '"where": "src/net.py:1"' in got.stdout
+
+
+def test_a_mirror_follows_the_repository_and_only_reads_it(tmp_path):
+    import runtime
+
+    r, m = tmp_path / "repo", tmp_path / "mirror"
+    (r / "a").mkdir(parents=True)
+    (r / "a" / "one.py").write_text("one\n")
+    (r / "two.py").write_text("two\n")
+    m.mkdir()
+    assert runtime.mirror(r, m) == (2, 0)
+    assert runtime.mirror(r, m) == (0, 0), "nothing changed, nothing copied"
+    (r / "two.py").write_text("two, changed\n")
+    (r / "a" / "one.py").unlink()
+    (r / "a").rmdir()
+    assert runtime.mirror(r, m) == (1, 1)
+    assert (m / "two.py").read_text() == "two, changed\n"
+    assert not (m / "a").exists(), "a folder emptied is taken out"
+    assert sorted(p.name for p in r.iterdir()) == ["two.py"]
+
+
+def test_rat_never_writes_what_a_box_reads(tmp_path):
+    import runtime
+
+    r = tmp_path / "repo"
+    r.mkdir()
+    assert start(tmp_path, "--pile", r).returncode == 0
+    box = tmp_path / "box"
+    assert "never writes an original" in runtime.writable(box, r)
+    assert "never writes an original" in runtime.writable(box, tmp_path)
+    assert "never writes an original" in runtime.writable(box, r / "src")
+    got = rat("fix", "--box", box, "--code-only", "--to", r)
+    assert got.returncode != 0 and "start --mirror REPO" in got.stderr
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    assert runtime.writable(box, other) == ""
+
+
+def test_start_mirror_refuses_a_box_inside_the_repository(tmp_path):
+    r = tmp_path / "repo"
+    r.mkdir()
+    got = rat("start", "--box", r / "box", "--key", tmp_path / "key", "--mirror", r)
+    assert got.returncode != 0 and "lay the box outside it" in got.stderr
+    assert not (r / "box").exists()
+    got = start(tmp_path, "--mirror", r, "--pile", r)
+    assert got.returncode != 0

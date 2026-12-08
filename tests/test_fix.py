@@ -60,7 +60,7 @@ def bug(tmp_path):
         "    assert seconds_to_ms(2) == 2000\n"
     )
     got = rat(
-        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
     )
     assert got.returncode == 0, got.stderr
     return r
@@ -69,7 +69,7 @@ def bug(tmp_path):
 def fix(repo, server, *answers, runs=3, tests=()) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", repo.parent / "box",
-         "--url", server.url, "--model", "gemma3:4b", "--repo", repo, "--runs", str(runs), *tests],
+         "--url", server.url, "--model", "gemma3:4b", "--to", repo, "--runs", str(runs), *tests],
         input="".join(f"{a}\n" for a in answers), capture_output=True, text=True,
         encoding="utf-8", cwd=ROOT, check=False,
     )  # fmt: skip
@@ -130,13 +130,13 @@ def test_a_fix_most_people_make_needs_no_model_and_is_kept(tmp_path, server):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r],
+         "--url", server.url, "--model", "m", "--to", r],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout
@@ -165,13 +165,13 @@ def test_two_bugs_in_one_file_and_the_fix_that_leaves_fewest_failing(tmp_path, s
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r],
+         "--url", server.url, "--model", "m", "--to", r],
         input="y\ny\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout
@@ -204,7 +204,7 @@ def test_no_try_fixes_where_it_lands_so_up_the_trail_to_its_caller(tmp_path, ser
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
@@ -215,7 +215,7 @@ def test_no_try_fixes_where_it_lands_so_up_the_trail_to_its_caller(tmp_path, ser
     server.replies = [same] * 3 + [right] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+         "--url", server.url, "--model", "m", "--to", r, "--model-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout
@@ -243,7 +243,7 @@ def test_code_only_walks_up_the_trail_with_no_model(tmp_path):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
@@ -251,7 +251,7 @@ def test_code_only_walks_up_the_trail_with_no_model(tmp_path):
     def fix(*more):
         return subprocess.run(
             [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-             "--repo", r, "--code-only", *more],
+             "--to", r, "--code-only", *more],
             input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
         )  # fmt: skip
 
@@ -287,13 +287,13 @@ def test_a_module_the_test_runs_in_a_process_of_its_own_is_found(tmp_path):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--repo", r, "--code-only"],
+         "--to", r, "--code-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -318,13 +318,13 @@ def test_a_try_that_leaves_its_own_test_failing_runs_no_other_test(tmp_path):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--repo", r, "--code-only"],
+         "--to", r, "--code-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -351,13 +351,13 @@ def test_what_fails_before_is_run_once_a_file_till_a_fix(tmp_path):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--repo", r, "--code-only"],
+         "--to", r, "--code-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -381,13 +381,13 @@ def test_a_failure_no_trail_places_goes_to_the_suspects(tmp_path, server):
         "    def test_label(self):\n        self.assertEqual(money.label(2.5), '$2.50')\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     server.replies = [
         "```python\ndef cents(amount):\n    return round(amount * 100)\n```"
     ] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+         "--url", server.url, "--model", "m", "--to", r, "--model-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -412,7 +412,7 @@ def test_your_no_doesn_t_walk_up(tmp_path, server):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
@@ -421,7 +421,7 @@ def test_your_no_doesn_t_walk_up(tmp_path, server):
     ] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+         "--url", server.url, "--model", "m", "--to", r, "--model-only"],
         input="n\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 42 and "not changed" in got.stdout
@@ -579,14 +579,14 @@ def test_a_method_keeps_its_indent(tmp_path, server):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
     server.replies = ["```python\ndef double(self, x):\n    return x * 2\n```"] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r],
+         "--url", server.url, "--model", "m", "--to", r],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout
@@ -619,7 +619,7 @@ def test_what_is_refused_before_anything_is_sent(bug, argv, said):
         if said != "fix --box BOX" or "--runs" in argv
         else box
     )
-    got = rat("fix", *box, "--repo", bug, *argv)
+    got = rat("fix", *box, "--to", bug, *argv)
     assert got.returncode == 2 and said in got.stderr, got.stderr
 
 
@@ -637,7 +637,7 @@ def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
         "from money import cents\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     model, layers, heard = (
         tmp_path / "Coder-7B",
         tmp_path / "layers",
@@ -655,7 +655,7 @@ def test_layered_asks_through_the_add_on_once_a_task(tmp_path):
     stub.chmod(0o755)
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--layered", model, "--layers", layers, "--layered-python", stub, "--repo", r,
+         "--layered", model, "--layers", layers, "--layered-python", stub, "--to", r,
          "--model-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
@@ -719,7 +719,7 @@ def money(tmp_path) -> Path:
         "from money import cents\n\n\ndef test_cents():\n    assert cents(2.5) == 250\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     return r
 
 
@@ -735,7 +735,7 @@ def ladder(tmp_path, server, stub) -> subprocess.CompletedProcess:
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
          "--url", server.url, "--model", "small", "--layered", tmp_path / "Coder-7B",
          "--layers", tmp_path / "layers", "--layered-python", stub,
-         "--repo", tmp_path / "repo", "--model-only"],
+         "--to", tmp_path / "repo", "--model-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
 
@@ -801,7 +801,7 @@ def test_when_no_try_fixes_what_the_trail_points_at_the_suspects_are_next(
         "def test_label():\n    assert label(2.5) == '$2.50'\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     same = (
         "```python\ndef cents(amount, get):\n    r = get()\n    if r != 100:\n"
         "        raise ValueError('bad rate')\n    return round(amount * r)\n```"
@@ -809,7 +809,7 @@ def test_when_no_try_fixes_what_the_trail_points_at_the_suspects_are_next(
     server.replies = [same] * 3 + ["```python\ndef rate():\n    return 100\n```"] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+         "--url", server.url, "--model", "m", "--to", r, "--model-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -865,12 +865,12 @@ def test_a_bad_value_set_in_a_constructor_is_found_by_the_sweep(tmp_path, server
         "def test_made():\n    assert Counter() is not None\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     same = "```python\ndef bump(c):\n    return c.n + three()\n```"
     server.replies = [same] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r],
+         "--url", server.url, "--model", "m", "--to", r],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -900,10 +900,10 @@ def test_a_suspect_s_try_runs_the_first_failing_test_first(tmp_path):
         f"def test_made():\n    open({str(log)!r}, 'a').write('ran\\n')\n    assert Counter() is not None\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--repo", r, "--code-only"],
+         "--to", r, "--code-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -932,12 +932,12 @@ def test_two_constructors_of_one_name_are_two_suspects(tmp_path, server):
         "def test_made():\n    assert Counter() is not None\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     same = "```python\ndef bump(c):\n    return three() + Box().k + c.n\n```"
     server.replies = [same] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r],
+         "--url", server.url, "--model", "m", "--to", r],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -963,10 +963,10 @@ def test_a_shape_is_tried_first_nearest_the_failing_line(tmp_path, server):
         "from gate import gate\n\n\ndef test_gate():\n    assert gate(0, 0, 1, 0) == 2\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r],
+         "--url", server.url, "--model", "m", "--to", r],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -1157,10 +1157,10 @@ def test_a_wrong_value_from_a_function_that_returned_is_found_down_the_graph(tmp
         "from text import pad\n\n\ndef test_pad():\n    assert pad('ab', 3) == 'ab '\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--repo", r, "--code-only"],
+         "--to", r, "--code-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert "down   no try fixed pad; pad calls size" in got.stdout, (
@@ -1187,10 +1187,10 @@ def test_a_one_token_change_no_shape_has_is_tried_with_no_model(tmp_path):
         "    assert hue(3, 2, 1) == 4.0\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--repo", r, "--code-only"],
+         "--to", r, "--code-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -1226,10 +1226,10 @@ def test_two_swapped_arguments_are_swapped_back_with_no_model(tmp_path):
         "from span import ago\n\n\ndef test_ago():\n    assert ago(5, 2) == 3\n"
     )
     assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
-               "--pile", r).returncode == 0  # fmt: skip
+               "--mirror", r).returncode == 0  # fmt: skip
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--repo", r, "--code-only"],
+         "--to", r, "--code-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout + got.stderr
@@ -1260,7 +1260,7 @@ def test_a_model_fix_is_trimmed_to_what_the_tests_need(tmp_path, server):
     )
     assert (
         rat(
-            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
         ).returncode
         == 0
     )
@@ -1280,7 +1280,7 @@ def test_a_model_fix_is_trimmed_to_what_the_tests_need(tmp_path, server):
     server.replies = [noisy] * 3
     got = subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
-         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+         "--url", server.url, "--model", "m", "--to", r, "--model-only"],
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     assert got.returncode == 0, got.stdout

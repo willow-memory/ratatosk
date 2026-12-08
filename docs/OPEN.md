@@ -44,6 +44,12 @@ with it. Each is a question for the owner before it is built.
 
 ## `code`, the seat
 
+- **The repository is `--to` (2026-12-08)**, the owner's choice for a rat
+  card in Willow: rat writes it, so it is never a box's pile, and the box
+  reads a mirror of it kept beside the box. The mirror copies every text
+  file, so a large repository costs its size again, and it is walked before
+  each search; a repository of tens of thousands of files is untried.
+
 - **No benchmark.** `fix` has plant.py and QuixBugs; the seat, which is
   the part meant to replace Claude Code's command line, has nothing that
   says how often a task ends done and right.

@@ -468,14 +468,14 @@ def run(o: dict) -> int:
         src.write_text(planted(clean, p), encoding="utf-8")
         rt = [sys.executable, str(HERE / "runtime.py")]
         subprocess.run([*rt, "start", "--box", work / "box", "--key", work / "key",
-                        "--pile", work / "repo"], capture_output=True, check=False)  # fmt: skip
+                        "--mirror", work / "repo"], capture_output=True, check=False)  # fmt: skip
         began = time.monotonic()
         try:
             asked = (["--code-only"] if "--code-only" in o else
                      ["--url", o["--url"], "--model", o["--model"], "--runs", o.get("--runs", "3"),
                       *(["--model-only"] if alone else [])])  # fmt: skip
             got = subprocess.run(
-                [*rt, "fix", "--box", work / "box", "--repo", work / "repo", "--python", python,
+                [*rt, "fix", "--box", work / "box", "--to", work / "repo", "--python", python,
                  *asked, f"test/test_{p['module']}.py"],
                 input="y\n" * 12, capture_output=True, text=True, timeout=1800, check=False,
                 preexec_fn=capped,

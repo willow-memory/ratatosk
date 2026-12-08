@@ -30,7 +30,7 @@ def repo(tmp_path):
     (r / "src" / "net.py").write_text(NET)
     (r / "README.md").write_text("# demo\nThe retry limit lives in net.py.\n")
     got = rat(
-        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
     )
     assert got.returncode == 0, got.stderr
     return r
@@ -46,7 +46,7 @@ def code(repo, server, *lines, steps=None) -> subprocess.CompletedProcess:
     more = ["--steps", str(steps)] if steps else []
     return subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "code", "--box", repo.parent / "box",
-         "--url", server.url, "--model", "gemma3:4b", "--repo", repo, *more],
+         "--url", server.url, "--model", "gemma3:4b", "--to", repo, *more],
         input="".join(f"{s}\n" for s in lines), capture_output=True, text=True,
         encoding="utf-8", cwd=ROOT, check=False,
     )  # fmt: skip
@@ -350,7 +350,7 @@ def two(tmp_path):
         '    assert make_client() == {"retries": 3}\n'
     )
     got = rat(
-        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
     )
     assert got.returncode == 0, got.stderr
     return r
@@ -517,3 +517,13 @@ def test_a_hook_that_changed_since_your_seal_never_runs(repo):
     code, _, why = s.hook("hook-guard", "PreToolUse", call)
     assert code == 2 and "hook-guard changed since you sealed it at row 7" in why
     assert s.hook("hook-leaks", "PreToolUse", call)[0] == 0, "one not sealed still runs"
+
+
+def test_a_file_the_repository_gained_after_start_is_found(repo, server):
+    (repo / "src" / "backoff.py").write_text("BACKOFF_SECONDS = 2\n")
+    server.replies = [act("Done", say="Found it.")]
+    got = code(repo, server, "where is the backoff seconds")
+    assert got.returncode == 0, got.stderr
+    assert "src/backoff.py" in server.sent[0]["messages"][-1]["content"]
+    mirror = repo.parent / "box.rat" / "mirror" / "src" / "backoff.py"
+    assert mirror.read_text() == "BACKOFF_SECONDS = 2\n"

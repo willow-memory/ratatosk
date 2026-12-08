@@ -3,6 +3,7 @@
     python runtime.py check
     python runtime.py start --box BOX --key FILE [--pile FOLDER] [--from NAME=FOLDER ...]
                             [--words FILE]
+    python runtime.py start --box BOX --key FILE --mirror REPO [--words FILE]
     python runtime.py servers [--url URL ...]
     python runtime.py window --url URL --model NAME [--ctx N]
     python runtime.py ask --box BOX QUESTION
@@ -17,9 +18,9 @@
                                    [--weights FILE] [--reasoning EFFORT]
     python runtime.py drift again --box BOX --url URL --model NAME [--weights FILE]
     python runtime.py pin-hooks --box BOX [--now TS]
-    python runtime.py code --box BOX --url URL --model NAME [--repo DIR] [--steps N]
+    python runtime.py code --box BOX --url URL --model NAME [--to REPO] [--steps N]
                            [--python PY]
-    python runtime.py fix --box BOX --url URL --model NAME [--repo DIR] [--python PY]
+    python runtime.py fix --box BOX --url URL --model NAME [--to REPO] [--python PY]
                           [--runs N] [TEST ...]
 
 Every verb runs Willow's own command line, from a copy of the commit
@@ -35,6 +36,10 @@ start    makes your box the first time, by the kernel's own `init`: your
          box (BOX-words.txt) for you to edit. A box, key or words list
          that is there already is refused: laid again beside, never over,
          and nothing of a start that fails is left behind.
+         `--mirror REPO` is for a repository `code` and `fix` change: what
+         rat writes (`--to`) is never a box's pile, an original, so the box
+         reads a mirror of REPO's text kept beside it (BOX.rat/mirror),
+         brought current before each search.
 servers  the model servers running on this machine, and what each offers
          (Willow's local-model).
 window   the window a model runs with, as its own server says it (Willow's
@@ -225,10 +230,11 @@ def pin_hooks(argv: list[str]) -> int:
 
 
 def start(argv: list[str]) -> int:
-    o = options(argv, {"--box", "--key", "--pile", "--words"}, {"--from"})
-    if o is None or "--box" not in o or "--key" not in o:
+    o = options(argv, {"--box", "--key", "--pile", "--words", "--mirror"}, {"--from"})
+    if (o is None or "--box" not in o or "--key" not in o
+            or "--mirror" in o and ("--pile" in o or o["--from"])):  # fmt: skip
         return refuse("start --box BOX --key FILE [--pile FOLDER] [--from NAME=FOLDER ...] "
-                      "[--words FILE]")  # fmt: skip
+                      "[--words FILE] | start --box BOX --key FILE --mirror REPO [--words FILE]")  # fmt: skip
     box, key = Path(o["--box"]).resolve(), Path(o["--key"]).resolve()
     for p in (box, key, beside_path(box)):
         if p.exists():
@@ -244,6 +250,13 @@ def start(argv: list[str]) -> int:
     pile = Path(o["--pile"]).resolve() if "--pile" in o else None
     if pile is not None and not pile.is_dir():
         return refuse(f"{pile} is not a folder")
+    repo = Path(o["--mirror"]).resolve() if "--mirror" in o else None
+    if repo is not None:
+        if not repo.is_dir():
+            return refuse(f"{repo} is not a folder")
+        if overlaps(repo, box) or overlaps(repo, beside_path(box)):
+            return refuse(f"{repo} holds the box or is in it: lay the box outside it")
+        pile = mirror_path(box)
     made_pile = None
     if pile is None and not o["--from"]:
         made_pile = pile = box.with_name(box.name + "-files")
@@ -265,6 +278,9 @@ def start(argv: list[str]) -> int:
         made_words = words
     if made_pile is not None:
         made_pile.mkdir()
+    if repo is not None:
+        pile.mkdir(parents=True)
+        mirror(repo, pile)
     argv = ["init", "--box", box, "--key", key, "--words", words]
     argv += ["--pile", pile] if pile is not None else []
     for f in o["--from"]:
@@ -275,6 +291,8 @@ def start(argv: list[str]) -> int:
             made_words.unlink(missing_ok=True)
         if made_pile is not None and not any(made_pile.iterdir()):
             made_pile.rmdir()
+        if repo is not None:
+            shutil.rmtree(beside_path(box), ignore_errors=True)
         if box.is_dir() and not (box / "record.jsonl").exists():
             shutil.rmtree(box, ignore_errors=True)
         return refuse(
@@ -283,12 +301,15 @@ def start(argv: list[str]) -> int:
     pin = willow_pin.load()
     (beside(box) / "install.json").write_text(json.dumps({
         "willow": pin["commit"], "add_ons": pin["add_ons"], "key": str(key),
-        "words": str(words)}, indent=1) + "\n")  # fmt: skip
+        "words": str(words), **({"mirror_of": str(repo)} if repo else {})},
+        indent=1) + "\n")  # fmt: skip
     said = keep_index(box, root)
     me = "python runtime.py"
     print(f"your box is {box}")
     print(f"  your seal key is {key}: keep it; nothing here reads it")
-    if pile is not None:
+    if repo is not None:
+        print(f"  it reads a mirror of {repo}, beside it, so rat may write {repo}")
+    elif pile is not None:
         print(f"  it reads {pile}{', made for you' if made_pile else ', where it is'}")
     for f in o["--from"]:
         print(f"  it reads {f.split('=', 1)[0]} where it is")
@@ -302,6 +323,99 @@ def start(argv: list[str]) -> int:
 
 def beside_path(box: Path) -> Path:
     return box.parent / (box.name + ".rat")
+
+
+#: what a mirror leaves out: a repository's machinery, not its text
+MIRROR_SKIP = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__",
+               ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "build", "dist"}  # fmt: skip
+#: the biggest file a mirror holds, in bytes
+MIRROR_MOST = 1_000_000
+
+
+def mirror_path(box: Path) -> Path:
+    return beside_path(box) / "mirror"
+
+
+def mirror(repo: Path, to: Path) -> tuple[int, int]:
+    """TO made the same as REPO's text: each file under MIRROR_MOST bytes
+    with no NUL in its first 8 KB, out of MIRROR_SKIP's folders and no link,
+    copied when its size or time differ, and what REPO no longer has taken
+    out of TO. REPO is only read. (copied, taken out)."""
+    kept, copied = set(), 0
+    for top, dirs, names in os.walk(repo):
+        dirs[:] = sorted(d for d in dirs if d not in MIRROR_SKIP
+                         and not d.endswith(".egg-info")
+                         and not os.path.islink(os.path.join(top, d)))  # fmt: skip
+        for n in names:
+            p = Path(top) / n
+            if p.is_symlink() or not p.is_file():
+                continue
+            st = p.stat()
+            if st.st_size > MIRROR_MOST:
+                continue
+            rel = p.relative_to(repo)
+            q = to / rel
+            try:
+                qs = q.stat()
+                same = qs.st_size == st.st_size and qs.st_mtime_ns == st.st_mtime_ns
+            except OSError:
+                same = False
+            if not same:
+                with p.open("rb") as f:
+                    if b"\0" in f.read(8192):
+                        continue
+                q.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, q)
+                copied += 1
+            kept.add(rel)
+    gone = 0
+    for top, dirs, names in os.walk(to, topdown=False):
+        for n in names:
+            q = Path(top) / n
+            if q.relative_to(to) not in kept:
+                q.unlink()
+                gone += 1
+        if Path(top) != to and not os.listdir(top):
+            os.rmdir(top)
+    return copied, gone
+
+
+def mirror_of(box: Path) -> Path | None:
+    """The repository BOX's pile mirrors, when `start --mirror` made it."""
+    try:
+        got = json.loads((beside_path(box) / "install.json").read_text())
+        return Path(got["mirror_of"]) if got.get("mirror_of") else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def keep_mirror(box: Path, repo: Path) -> None:
+    """BOX's mirror brought current, when it is REPO's."""
+    if mirror_of(box) == repo:
+        mirror(repo, mirror_path(box))
+
+
+def overlaps(a: Path, b: Path) -> bool:
+    return a == b or a in b.parents or b in a.parents
+
+
+def writable(box: Path, to: Path) -> str:
+    """Why rat may not write TO with BOX, or "": TO is the box, beside it,
+    or what it reads (its pile, a --from folder), or holds one of them."""
+    try:
+        doc = json.loads((box / "kernel.json").read_text())
+    except (OSError, ValueError):
+        doc = {}
+    read = [doc.get("pile")] + [
+        v for f in doc.get("from") or [] for v in ([f] if isinstance(f, str) else
+                                                   list(f.values()) if isinstance(f, dict) else [])]  # fmt: skip
+    for what, p in [("the box", box), ("beside the box", beside_path(box))] + [
+            ("what the box reads", Path(r)) for r in read if isinstance(r, str) and r]:  # fmt: skip
+        p = p.resolve()
+        if overlaps(to, p):
+            return (f"{to} is {what} ({p}) or holds it, and rat never writes an "
+                    "original: start --mirror REPO lays a box that reads a mirror of it")  # fmt: skip
+    return ""
 
 
 def pinned_root() -> Path:

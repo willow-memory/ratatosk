@@ -3,8 +3,8 @@ Python 3.9+.
 
     python runtime.py fix --box BOX [--url URL --model NAME]
                           [--layered MODEL --layers DIR --layered-python PY]
-                          [--repo DIR] [--python PY] [--runs N] [--model-only] [TEST ...]
-       python runtime.py fix --box BOX --code-only [--repo DIR] [--python PY] [TEST ...]
+                          [--to REPO] [--python PY] [--runs N] [--model-only] [TEST ...]
+       python runtime.py fix --box BOX --code-only [--to REPO] [--python PY] [TEST ...]
 
 A small model is given one task and nothing else to do: THIS IS YOUR TASK.
 FIX THE BUG IN THIS CODE, the failure and the one function it lands in. It
@@ -1298,8 +1298,8 @@ def main(argv: list[str]) -> int:
     import runtime
 
     usage = ("fix --box BOX [--url URL --model NAME] [--layered MODEL --layers DIR "
-             "--layered-python PY] [--repo DIR] [--python PY] [--runs N] [--model-only] [TEST ...]"
-             " | fix --box BOX --code-only [--repo DIR] [--python PY] [TEST ...]")  # fmt: skip
+             "--layered-python PY] [--to REPO] [--python PY] [--runs N] [--model-only] [TEST ...]"
+             " | fix --box BOX --code-only [--to REPO] [--python PY] [TEST ...]")  # fmt: skip
     opts, tests, model_only, code_only = [], [], False, False
     it = iter(argv)
     for a in it:
@@ -1311,7 +1311,7 @@ def main(argv: list[str]) -> int:
             opts += [a, next(it, "")]
         else:
             tests.append(a)
-    o = runtime.options(opts, {"--box", "--url", "--model", "--repo", "--python", "--runs",
+    o = runtime.options(opts, {"--box", "--url", "--model", "--to", "--python", "--runs",
                                "--layered", "--layers", "--layered-python"})  # fmt: skip
     served = {"--url", "--model"}
     layered = {"--layered", "--layers", "--layered-python"}
@@ -1325,13 +1325,16 @@ def main(argv: list[str]) -> int:
         return runtime.refuse(usage)
     if not o.get("--runs", "3").isdigit() or not 1 <= int(o.get("--runs", "3")) <= 9:
         return runtime.refuse(usage)
-    box, repo = Path(o["--box"]).resolve(), Path(o.get("--repo", ".")).resolve()
+    box, repo = Path(o["--box"]).resolve(), Path(o.get("--to", ".")).resolve()
     if not (box / "kernel.json").is_file():
         return runtime.refuse(
-            f"{box} is not a box: start --box BOX --pile REPO makes one"
+            f"{box} is not a box: start --box BOX --mirror REPO makes one"
         )
     if not repo.is_dir():
         return runtime.refuse(f"{repo} is not a folder")
+    why = runtime.writable(box, repo)
+    if why:
+        return runtime.refuse(why)
     for k in ("--layered", "--layers"):
         if k in o and not Path(o[k]).is_dir():
             return runtime.refuse(f"{o[k]} is not a folder")
