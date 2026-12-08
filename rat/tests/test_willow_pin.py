@@ -72,6 +72,20 @@ def test_repin_holds_the_kernel_and_every_file_of_an_add_on_but_its_tests(willow
         "kernel.py", "adapters/stdlib/a/README.md", "adapters/stdlib/a/a.py"]  # fmt: skip
 
 
+def test_repin_refuses_a_pin_missing_what_an_add_on_reaches(willow):
+    """A bundle carries the pinned files alone: an add-on that loads a
+    sibling's code by path finds it only if the pin names it too."""
+    w, pin = willow
+    _commit(w, {"adapters/stdlib/a/a.py": 'P = Path(__file__).resolve().parents[1] / "b"\n'})  # fmt: skip
+    code, said = willow_pin.repin(w, pin)
+    assert (
+        code == 2 and "--add b" in said and "adapters/stdlib/a/a.py reaches b" in said
+    )
+    assert json.loads(pin.read_text())["files"] == {}, "the pin is left as it was"
+    code, said = willow_pin.repin(w, pin, add=["b"])
+    assert code == 0, said
+
+
 def test_the_copy_is_made_from_git_not_the_checkout_and_kept(willow):
     w, pin = willow
     willow_pin.repin(w, pin)
