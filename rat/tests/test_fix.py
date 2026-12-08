@@ -1237,3 +1237,92 @@ def test_two_swapped_arguments_are_swapped_back_with_no_model(tmp_path):
         got.stdout
     )
     assert "return elapsed(then, now)" in (r / "span.py").read_text()
+
+
+def test_a_model_fix_is_trimmed_to_what_the_tests_need(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "base.py").write_text(
+        "import string\n\n\n"
+        "def to_base(num, b):\n"
+        '    """num in base b."""\n'
+        "    result = ''\n"
+        "    alphabet = string.digits + string.ascii_uppercase\n"
+        "    while num > 0:\n"
+        "        i = num % b\n"
+        "        num = num // b\n"
+        "        result = result + alphabet[i]\n"
+        "    return result\n"
+    )
+    (r / "test_base.py").write_text(
+        "from base import to_base\n\n\n"
+        "def test_to_base():\n    assert to_base(31, 16) == '1F'\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--pile", r
+        ).returncode
+        == 0
+    )
+    noisy = (
+        "```python\nimport string\n\n"
+        "def to_base(num, b):\n"
+        '    """num in base b,\n    as a string."""\n'
+        "    if b < 2:\n        raise ValueError('base')\n"
+        "    result = ''\n"
+        "    alphabet = string.digits + string.ascii_uppercase\n"
+        "    while num > 0:\n"
+        "        i = num % b\n"
+        "        num = num // b\n"
+        "        result = alphabet[i] + result  # prepend, not append\n"
+        "    return result\n```"
+    )
+    server.replies = [noisy] * 3
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--url", server.url, "--model", "m", "--repo", r, "--model-only"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout
+    assert "trim   took out 1 comment it added and " in got.stdout
+    text = (r / "base.py").read_text()
+    assert "result = alphabet[i] + result\n" in text, "the fix stays"
+    assert text.count("import string") == 1
+    assert "ValueError" not in text and "as a string" not in text and "#" not in text
+
+
+def test_trimming_takes_out_added_comments_and_undoes_one_change():
+    import fix as fx
+
+    before = "def f(x):\n    # kept\n    return x  # kept too\n"
+    after = "def f(x):\n    # kept\n    # new\n    return x + 1  # kept too\n"
+    out, n = fx.uncommented(before, after)
+    assert (out, n) == ("def f(x):\n    # kept\n    return x + 1  # kept too\n", 1)
+    out, n = fx.uncommented(before, "def f(x):\n    return x + 1  # why\n")
+    assert (out, n) == ("def f(x):\n    return x + 1\n", 1)
+    import difflib
+
+    b, a = "a\nb\nc\n", "z\nb\nc\nd\n"
+    ops = difflib.SequenceMatcher(
+        None, b.splitlines(True), a.splitlines(True)
+    ).get_opcodes()
+    changes = [k for k, o in enumerate(ops) if o[0] != "equal"]
+    assert fx.undone(b, a, ops, {changes[0]}) == "a\nb\nc\nd\n"
+    assert fx.undone(b, a, ops, {changes[1]}) == "z\nb\nc\n"
+
+
+def test_a_block_added_after_a_blank_line_is_a_piece_of_its_own():
+    import fix as fx
+
+    before = "def f(d):\n    for k in d:\n        d[k] = 0\n\n    return d\n"
+    after = (
+        "def f(d):\n    for k in d:\n        d[k] = 1\n\n"
+        "    for k in d:\n        assert d[k]\n\n    return d\n"
+    )
+    ops = fx.pieces(before, after)
+    changes = [k for k, o in enumerate(ops) if o[0] != "equal"]
+    assert len(changes) == 2
+    assert fx.undone(before, after, ops, {changes[1]}) == (
+        "def f(d):\n    for k in d:\n        d[k] = 1\n\n    return d\n"
+    )
+    assert fx.undone(before, after, ops, set(changes)) == before
