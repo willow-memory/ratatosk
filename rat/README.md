@@ -359,3 +359,5 @@ a change made it faster or slower past the noise.
 The pin, ruff, and the tests. A test that needs a real model runs when
 `RAT_MODEL_URL` and `RAT_MODEL` name a server's, or `RAT_PYTHON` (with
 llama-cpp-python) and `RAT_WEIGHTS` a GGUF file, and says it skipped when not.
+
+What rat doesn't do yet is in [docs/OPEN.md](docs/OPEN.md).
