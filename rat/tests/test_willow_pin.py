@@ -207,6 +207,70 @@ def test_the_pin_rat_carries_holds():
         "batch-ask", "call-graph", "fix-book", "habits", "hook-checks", "hook-errors", "hook-guard", "hook-impact", "hook-leaks", "hook-pin",
         "hook-read-first", "index-cache", "indexed-bite", "local-model", "model-card",
         "model-drift", "model-window", "openai-compatible", "privacy", "same-way",
-        "sentence-check", "starter-words", "suspects", "test-shards", "weights-card",
+        "sentence-check", "starter-words", "suspects", "test-shards", "todo",
+        "weights-card",
         "weights-pin"]  # fmt: skip
     assert willow_pin.load()["deps"] == ["in-process", "layered"]
+
+
+def test_a_bundle_carries_the_pinned_files_and_is_run_with_no_willow_set(
+    willow, tmp_path, monkeypatch
+):
+    w, pin = willow
+    _commit(w, {"LICENSE": "Apache\n"})
+    assert willow_pin.repin(w, pin)[0] == 0
+    _commit(w, {"kernel.py": "print('two')\n"}, "after the pin")
+    to = tmp_path / "pkg" / "willow"
+    code, said = willow_pin.bundle(to, pin, w)
+    assert code == 0, said
+    assert said.endswith(f"3 files, with LICENSE, at {to}")
+    assert (to / "kernel.py").read_text() == "print('one')\n", "the pinned commit's"
+    assert not (to / "adapters/stdlib/a/test_a.py").exists(), "no tests"
+    assert not (to / "adapters/stdlib/b").exists(), "only what the pin names"
+    assert (to / "LICENSE").is_file() and (
+        to / pin.name
+    ).read_bytes() == pin.read_bytes()
+    assert willow_pin.problems(to, pin) == []
+    monkeypatch.delenv("WILLOW")
+    assert willow_pin.default_root(pin, to) == to
+    monkeypatch.setenv("WILLOW", str(w))
+    assert willow_pin.default_root(pin, to) != to, "WILLOW, set, wins"
+
+
+def test_a_bundle_is_replaced_whole_and_nothing_else_is_written_over(willow, tmp_path):
+    w, pin = willow
+    assert willow_pin.repin(w, pin)[0] == 0
+    to = tmp_path / "willow"
+    assert willow_pin.bundle(to, pin, w)[0] == 0
+    (to / "stale.py").write_text("x\n")
+    assert willow_pin.bundle(to, pin, w)[0] == 0
+    assert not (to / "stale.py").exists()
+    other = tmp_path / "mine"
+    other.mkdir()
+    (other / "notes.txt").write_text("keep\n")
+    code, said = willow_pin.bundle(other, pin, w)
+    assert code == 2 and "isn't a bundle" in said
+    assert (other / "notes.txt").read_text() == "keep\n"
+
+
+def test_a_bundle_refuses_a_file_the_pin_doesn_t_hold(willow, tmp_path):
+    w, pin = willow
+    assert willow_pin.repin(w, pin)[0] == 0
+    doc = json.loads(pin.read_text())
+    doc["files"]["kernel.py"] = "0" * 64
+    pin.write_text(json.dumps(doc))
+    to = tmp_path / "willow"
+    code, said = willow_pin.bundle(to, pin, w)
+    assert code == 2 and "kernel.py" in said
+    assert not to.exists() and not list(tmp_path.glob(".bundle.*"))
+
+
+def test_a_bundle_of_another_commit_isn_t_run(willow, tmp_path, monkeypatch):
+    w, pin = willow
+    assert willow_pin.repin(w, pin)[0] == 0
+    to = tmp_path / "willow"
+    assert willow_pin.bundle(to, pin, w)[0] == 0
+    _commit(w, {"kernel.py": "print('two')\n"})
+    assert willow_pin.repin(w, pin)[0] == 0
+    monkeypatch.delenv("WILLOW")
+    assert willow_pin.default_root(pin, to) != to

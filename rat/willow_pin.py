@@ -4,6 +4,7 @@
     python willow_pin.py repin [--willow DIR] [--at COMMIT] [--add NAME ...] [--drop NAME ...]
     python willow_pin.py follow [COMMIT] [-- CHECK ARGS ...]
     python willow_pin.py prune [--days N]
+    python willow_pin.py bundle [--to DIR]
 
 The runtime runs Willow's kernel and a few of its add-ons by their command
 line. willow.pin.json pins them: Willow's commit, the add-ons by name, and
@@ -40,6 +41,14 @@ never pushes.
 named), never the one this pin names: a copy in use is marked so at most
 once a day, and one let go is made again from git the next time it is
 wanted.
+
+`bundle` is the build step that lets a package carry its Willow: it writes
+the pinned commit's pinned files, read from git and each held to its hash,
+with Willow's LICENSE and NOTICE and the pin itself, into DIR (`willow`
+beside this file when none is named). With no WILLOW set, the runtime runs
+that bundle when it is of the pinned commit, still held to the pin file by
+file before anything runs; so an install needs no Willow beside it, and
+WILLOW, set, still wins.
 
 Willow is never imported or changed here: its files are only read and hashed.
 """
@@ -171,16 +180,82 @@ def prune(src: Path, keep: str, days: int = 14) -> list[str]:
     return gone
 
 
-def default_root(pin: Path = PIN) -> Path:
-    """The Willow the runtime runs: the copy of the pinned commit, when
-    WILLOW is a git checkout that has it; else WILLOW itself, which the pin
-    then holds file by file."""
-    src = source()
+#: where `bundle` puts the pinned Willow when no folder is named: beside
+#: this file, so a package that ships this file ships its Willow
+BUNDLED = HERE / "willow"
+#: what a bundle carries of Willow beyond the pinned files, when it has them
+BESIDE = ("LICENSE", "NOTICE")
+
+
+def bundled_commit(at: Path) -> str:
+    """The commit the bundle at AT is of; "" when AT is no whole bundle."""
+    try:
+        return (at / DONE).read_text().strip()
+    except OSError:
+        return ""
+
+
+def default_root(pin: Path = PIN, bundled: Path = BUNDLED) -> Path:
+    """The Willow the runtime runs: with WILLOW set, the copy of the pinned
+    commit when WILLOW is a git checkout that has it, else WILLOW itself;
+    with none set, the bundle beside this file when it is of the pinned
+    commit, else as WILLOW's default. The pin holds any of them file by file."""
     try:
         commit = load(pin)["commit"]
     except (OSError, ValueError, KeyError):
-        return src
+        return source()
+    if "WILLOW" not in os.environ and commit and bundled_commit(bundled) == commit:
+        return bundled
+    src = source()
     return pinned_copy(src, commit) or src
+
+
+def bundle(to: Path = BUNDLED, pin: Path = PIN, src: Path | None = None) -> tuple[int, str]:  # fmt: skip
+    """(exit, what was said). The pinned commit's pinned files, read from
+    SRC's git and each held to its hash, with Willow's LICENSE and NOTICE and
+    the pin, written to TO; a bundle already there is replaced whole, and
+    anything else there is refused."""
+    src = src or source()
+    try:
+        doc = load(pin)
+        commit, want = doc["commit"], doc["files"]
+    except (OSError, ValueError, KeyError):
+        return 2, f"refused: no pin at {pin}"
+    if not commit or not want:
+        return 2, "refused: the pin names no commit or no files"
+    if git(src, "rev-parse", "--verify", "--quiet", commit + "^{commit}").returncode:
+        return 2, f"refused: Willow's git at {src} has no commit {commit[:12]}"
+    if to.exists() and not bundled_commit(to):
+        return 2, f"refused: {to} is there and isn't a bundle"
+    to.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=".bundle.", dir=to.parent))
+    try:
+        for rel, h in want.items():
+            blob = subprocess.run(["git", "-C", str(src), "show", f"{commit}:{rel}"],
+                                  capture_output=True, check=False)  # fmt: skip
+            if blob.returncode or hashlib.sha256(blob.stdout).hexdigest() != h:
+                return (
+                    2,
+                    f"refused: {rel} at Willow {commit[:12]} isn't what the pin holds",
+                )
+            (work / rel).parent.mkdir(parents=True, exist_ok=True)
+            (work / rel).write_bytes(blob.stdout)
+        carried = []
+        for rel in BESIDE:
+            blob = subprocess.run(["git", "-C", str(src), "show", f"{commit}:{rel}"],
+                                  capture_output=True, check=False)  # fmt: skip
+            if blob.returncode == 0:
+                (work / rel).write_bytes(blob.stdout)
+                carried.append(rel)
+        (work / pin.name).write_bytes(pin.read_bytes())
+        (work / DONE).write_text(commit + "\n")
+        if to.exists():
+            shutil.rmtree(to)
+        work.rename(to)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    with_ = f", with {' and '.join(carried)}" if carried else ""
+    return 0, f"bundled Willow {commit[:12]}, {len(want)} files{with_}, at {to}"
 
 
 def files(root: Path, pin: Path = PIN) -> list[str]:
@@ -355,7 +430,7 @@ def follow(rev: str = "", pin: Path = PIN, check: list[str] = ()) -> tuple[int, 
     return 0, f"{said}\nthe check passed; committed, not pushed"
 
 
-USAGE = "usage: willow_pin.py check [--willow DIR] | repin [--willow DIR] [--at COMMIT] [--add NAME ...] [--drop NAME ...] | follow [COMMIT] [-- CHECK ARGS] | prune [--days N]"  # fmt: skip
+USAGE = "usage: willow_pin.py check [--willow DIR] | repin [--willow DIR] [--at COMMIT] [--add NAME ...] [--drop NAME ...] | follow [COMMIT] [-- CHECK ARGS] | prune [--days N] | bundle [--to DIR]"  # fmt: skip
 
 
 def main(argv: list[str]) -> int:
@@ -376,6 +451,13 @@ def main(argv: list[str]) -> int:
             sep="\n  ",
         )
         return 0
+    if verb == "bundle":
+        if argv[1:] and (len(argv) != 3 or argv[1] != "--to" or not argv[2]):
+            print(USAGE, file=sys.stderr)
+            return 2
+        code, said = bundle(Path(argv[2]) if argv[1:] else BUNDLED)
+        print(said, file=sys.stderr if code else sys.stdout)
+        return code
     if verb == "follow":
         rest = argv[1:]
         more = rest[rest.index("--") + 1 :] if "--" in rest else []

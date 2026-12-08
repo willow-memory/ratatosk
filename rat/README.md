@@ -27,6 +27,13 @@ commit has them: a copy of it is made from Willow's git and kept there,
 and nothing runs when a pinned file differs. `python willow_pin.py follow`
 moves the pin to Willow's newest, keeping it only when `check.py` passes.
 
+Or carry Willow with rat: `python willow_pin.py bundle` writes the pinned
+commit's 73 files, read from Willow's git and each held to its hash, with
+Willow's LICENSE, into `willow/` beside rat. With no `WILLOW` set, rat runs
+that bundle, still held to the pin file by file, and needs no Willow beside
+it; `WILLOW`, set, still wins. It is the build step for a package that
+carries its Willow.
+
     python runtime.py check
 
 Then make your box, reading your folder where it is:

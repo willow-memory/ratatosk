@@ -10,15 +10,26 @@ with it. Each is a question for the owner before it is built.
   and nothing else in Willow matters to it. A `WILLOW` that isn't a git
   checkout already runs where it is, held to the pin; what's missing is a
   way to get those files onto a machine without all of Willow.
+- **`willow_pin.py bundle` (2026-12-08)** is the build step: it writes the
+  pin's files at the pinned commit, each held to its hash, with Willow's
+  LICENSE and the pin, into `willow/`; with no `WILLOW` set, rat runs it.
+  From a folder with no Willow anywhere near, `ask` and `fix --code-only`
+  ran from it. It is meant for the provider and osier too, whose
+  willow_pin.py is the same file.
+- **A pin can miss what an add-on reaches.** The first bundle failed:
+  batch-ask's scan.py puts its sibling `todo` on its path, and the pin
+  didn't name `todo`, which a full copy of Willow had hidden. It is pinned
+  now. Nothing finds such a reach before a bundle is run: repin could
+  follow each pinned file's `parents[1] / "NAME"`, or Willow's cards could
+  say what an add-on needs. The provider's and osier's pins may miss one
+  the same way.
 - **The plan (2026-12-08): rat becomes willow-ratatosk on PyPI.** The
   owner's word: archive what is on ratatosk's head now, move rat into it,
   and release. No one but the owner uses the old package, so nothing needs
   keeping for others. The pieces:
-  - at build, the pin's files copied from the pinned commit (willow_pin's
-    `pinned_copy`) into the package, with Willow's LICENSE and NOTICE
-    beside them (both Apache 2.0);
-  - with no `WILLOW` set, rat runs that bundled copy; `WILLOW` still wins,
-    for working on rat;
+  - at build, `bundle` (done); Willow has a LICENSE (Apache 2.0) but no
+    NOTICE at the pinned commit; what is left is the packaging itself,
+    putting rat and its `willow/` into the wheel;
   - the hashes are still checked before anything runs, since files in
     site-packages can be edited too; seals on hook hashes carry over;
   - `repin` and `follow` become the maintainer's: a user moves Willow by
