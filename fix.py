@@ -47,6 +47,11 @@ answers with that function, fixed. Everything else is code:
   reads what is missing, then the fix most runs agree on, then the one that
   changes least; one that passes only by a default is said to. Your `y`
   writes it.
+- **Only what the tests need.** Before you see a model's fix, the comments
+  it added are taken out, and each of its other changes (an import, a
+  docstring re-indented, a check no one asked for) is undone in turn and
+  tested: one the tests still pass without stays undone. At most TRIM
+  tests a fix.
   Then the tests run again, and what still fails is the next task. A target
   no run fixed, or a no, ends it.
 
@@ -104,6 +109,8 @@ SWAPS = {"+": ("-",), "-": ("+",), "*": ("/",), "/": ("*", "//"), "//": ("/",),
 #: the most changes of one statement tried on one function, after the
 #: one-token ones
 STATEMENTS = 60
+#: the most tests the trim of one model fix runs
+TRIM = 12
 #: names people mix up, each tried for the other
 LOOKALIKE = [("min", "max"), ("append", "extend"), ("startswith", "endswith"),
              ("lstrip", "rstrip"), ("find", "rfind"), ("index", "rindex"),
@@ -455,6 +462,60 @@ def changed(before: str, after: str) -> int:
     """How many characters the change takes out and puts in."""
     ops = difflib.SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
     return sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in ops if op != "equal")
+
+
+def uncommented(before: str, after: str) -> tuple[str, int]:
+    """AFTER without the comments it adds to BEFORE, and how many: a line
+    that is only such a comment goes, one ending in one ends where the code
+    does."""
+
+    def comments(code: str) -> list[tuple[int, int, str]]:
+        toks = tokenize.generate_tokens(io.StringIO(code).readline)
+        return [(*t.start, t.string) for t in toks if t.type == tokenize.COMMENT]
+
+    try:
+        had = {c for _, _, c in comments(before)}
+        new = [(r, col) for r, col, c in comments(after) if c not in had]
+    except (tokenize.TokenError, SyntaxError, IndentationError):
+        return after, 0
+    lines = after.splitlines(keepends=True)
+    for r, col in reversed(new):
+        code = lines[r - 1][:col].rstrip()
+        lines[r - 1] = code + "\n" if code else ""
+    out = "".join(lines)
+    try:
+        compile(out, "<trim>", "exec")
+    except SyntaxError:
+        return after, 0
+    return out, len(new)
+
+
+def pieces(before: str, after: str) -> list:
+    """The line changes from BEFORE to AFTER, each cut where AFTER has a
+    blank line: a block the change adds after a blank line is a piece of
+    its own, so a check added below a fix can be undone without it."""
+    a = after.splitlines(keepends=True)
+    out = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, before.splitlines(keepends=True), a, autojunk=False
+    ).get_opcodes():
+        cuts = [j for j in range(j1 + 1, j2) if not a[j].strip() and a[j - 1].strip()]
+        if op == "equal" or not cuts:
+            out.append((op, i1, i2, j1, j2))
+            continue
+        ends = [j1, *cuts, j2]
+        out.append((op, i1, i2, ends[0], ends[1]))
+        out += [("insert", i2, i2, x, y) for x, y in zip(ends[1:], ends[2:])]
+    return out
+
+
+def undone(before: str, after: str, ops: list, back: set) -> str:
+    """AFTER with each change of OPS whose index is in BACK as BEFORE had it."""
+    b, a = before.splitlines(keepends=True), after.splitlines(keepends=True)
+    out = []
+    for k, (op, i1, i2, j1, j2) in enumerate(ops):
+        out += b[i1:i2] if k in back else a[j1:j2]
+    return "".join(out)
 
 
 def swaps(code: str) -> list[tuple[str, str, str]]:
@@ -863,6 +924,46 @@ class Fix:
         still = [i for i in after if t.test and own(i, t.test)]
         return bool(after) and after < self.base and not still, words, len(after)
 
+    def trimmed(self, t: Target, code: str, left: int) -> str:
+        """CODE, a model's passing fix, with no comment it added and none of
+        its changes the tests pass without: each undone in turn and tested,
+        till a round undoes none or TRIM tests ran."""
+        before = textwrap.dedent(t.source()) + "\n"
+        code = textwrap.dedent(code)
+        code = code if code.endswith("\n") else code + "\n"
+        out, dropped = uncommented(before, code)
+        ops = pieces(before, out)
+        changes = [k for k, o in enumerate(ops) if o[0] != "equal"]
+        back: set[int] = set()
+        ran = 0
+        while len(changes) - len(back) > 1 and ran < TRIM:
+            undid = False
+            for k in changes:
+                if k in back or len(changes) - len(back) == 1 or ran >= TRIM:
+                    continue
+                trial = undone(before, out, ops, back | {k})
+                try:
+                    compile(trial, "<trim>", "exec")
+                except SyntaxError:
+                    continue
+                ran += 1
+                ok, _, n = self.tested(t, trial)
+                if ok and n <= left:
+                    back.add(k)
+                    undid = True
+            if not undid:
+                break
+        if dropped or back:
+            said = (
+                [f"{dropped} comment{'s' * (dropped != 1)} it added"] if dropped else []
+            )
+            if back:
+                said.append(
+                    f"{len(back)} of its {len(changes)} changes the tests pass without"
+                )
+            self.s.say(f"  trim   took out {' and '.join(said)}")
+        return undone(before, out, ops, back)
+
     def stage(
         self, t: Target, tries: list[tuple[str, str]]
     ) -> list[tuple[str, bool, int]]:
@@ -960,14 +1061,19 @@ class Fix:
                 -changed(before, a),
             ),
         )
+        agree = passing.count(after)
+        chosen = next(c for c, ok, _ in got if ok and t.put(c) == after)
+        notes = still[after]
+        if asked:
+            chosen = self.trimmed(t, chosen, left[after])
+            after = t.put(chosen)
         blocked = self.held(t, before, after)
         if blocked:
             say(f"  blocked {blocked}")
             return False
-        agree = passing.count(after)
         if asked:
             say(f"  {len(passing)} of {asked} runs pass; {agree} gave this fix")
-        for n in still[after]:
+        for n in notes:
             say(
                 f"  note   it still reads '{n}', which isn't there: it passes by a default"
             )
@@ -975,7 +1081,6 @@ class Fix:
             say("  not changed")
             return False
         was = textwrap.dedent(t.source())
-        chosen = next(c for c, ok, _ in got if ok and t.put(c) == after)
         written(t.p, after)
         self.bases.clear()
         self.graph = None

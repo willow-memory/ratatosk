@@ -254,6 +254,11 @@ the function, fixed. The rest is code:
   and hook-leaks, then shown to you as a diff with how many runs passed and
   agreed. Your `y` writes it; the tests run again, and what still fails is
   the next task.
+- **Only what the tests need.** Before you see it, a model's fix loses the
+  comments it added, and each of its other changes (a second import, a
+  docstring re-indented, a check no one asked for) is undone in turn and
+  tested; one the tests pass without stays undone, up to twelve tests a fix.
+  A 3B's fixes of QuixBugs carried such extras in five of fifteen.
 
 **A model bigger than this machine.** `--layered MODEL --layers DIR
 --layered-python PY` asks, in place of a server, a model run a layer at a
