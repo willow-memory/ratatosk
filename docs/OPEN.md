@@ -1,0 +1,84 @@
+# Open
+
+What rat doesn't do yet, and what someone else needs before they can run
+with it. Each is a question for the owner before it is built.
+
+## Detaching from the Willow checkout
+
+- **rat needs a Willow git checkout beside it.** The pin names 71 files
+  (kernel.py, 26 add-ons, 2 deps add-ons), each by SHA-256 at one commit,
+  and nothing else in Willow matters to it. A `WILLOW` that isn't a git
+  checkout already runs where it is, held to the pin; what's missing is a
+  way to get those files onto a machine without all of Willow.
+- **The plan (2026-12-08): rat becomes willow-ratatosk on PyPI.** The
+  owner's word: archive what is on ratatosk's head now, move rat into it,
+  and release. No one but the owner uses the old package, so nothing needs
+  keeping for others. The pieces:
+  - at build, the pin's files copied from the pinned commit (willow_pin's
+    `pinned_copy`) into the package, with Willow's LICENSE and NOTICE
+    beside them (both Apache 2.0);
+  - with no `WILLOW` set, rat runs that bundled copy; `WILLOW` still wins,
+    for working on rat;
+  - the hashes are still checked before anything runs, since files in
+    site-packages can be edited too; seals on hook hashes carry over;
+  - `repin` and `follow` become the maintainer's: a user moves Willow by
+    upgrading rat;
+  - in-process (llama-cpp-python) and layered (AirLLM) as extras; the base
+    install is the standard library;
+  - the console commands (`ratatosk`, `ratatosk-listen` today) become
+    rat's; release-please is already set up there.
+- **Run from a read-only site-packages: untried.** A search found no
+  pinned file that writes beside itself (`__file__`), but only an install
+  test shows it.
+
+## `code`, the seat
+
+- **No benchmark.** `fix` has plant.py and QuixBugs; the seat, which is
+  the part meant to replace Claude Code's command line, has nothing that
+  says how often a task ends done and right.
+- **It doesn't use fix's stages.** A test that fails after an edit goes
+  straight back to the model. The book, code's own fix, the shapes, the
+  one-token and one-statement changes, and the trim could all come first.
+
+## `fix`
+
+- **Python only.** Trails, `edits`, `swaps` and the tests are Python's.
+- **Passing isn't right on weak tests.** With no model, 3 of the 12
+  QuixBugs it fixed passed the tests without being right
+  (depth_first_search, minimum_spanning_tree, next_permutation). A change
+  that passes and changes behaviour the failing test never reached could be
+  said so, or ranked after one that doesn't.
+- **A loop still costs minutes.** After the first try ends, a try's limit
+  is ten times the slowest (at least 5 seconds), but the first run of a
+  test that loops waits 120 seconds, and suspects runs the looping tests
+  again with a 300-second limit of its own: bitcount and sqrt each took
+  about ten minutes, most of it there.
+- **The trim undoes whole pieces.** A model's rewrite the tests need all of
+  (get_factors, lcs_length) stays a rewrite. Cutting at blank lines
+  (2026-12-08) is tested, but not yet seen on a real model's fix: the 3B's
+  shortest_paths kept its added negative-cycle check before it.
+- **Two QuixBugs results not looked into.** depth_first_search was fixed
+  with no model alone, yet the full run's log says the model fixed it; and
+  shortest_path_lengths was fixed by a one-statement change in the full
+  run but not in the code-only one.
+
+## `suggest`
+
+- **The model loaded inside rat isn't shaped.** A server's answer is asked
+  for as an answer and its cited passages and held to them by
+  sentence-check; Willow's in-process asks its own way.
+
+## Benchmarks
+
+- **They are small.** 40 QuixBugs bugs and plants rat made itself. Real
+  bugs in real projects (SWE-bench Lite or the like) would be the honest
+  next measure.
+- **QuixBugs' builder isn't in rat.** It turns the Hugging Face copy
+  (Muennighoff/quixbugs) into a plants dir plant.py runs, and lived only in
+  a session's scratch folder. Its files have no final newline and rat
+  writes one, so no fix reads "as they were".
+
+## Someone else's first run
+
+- **Nothing yet takes a stranger from install to a first answer.** One
+  command, one model, one folder, something working in five minutes.
