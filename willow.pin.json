@@ -27,6 +27,7 @@
     "starter-words",
     "suspects",
     "test-shards",
+    "todo",
     "weights-card",
     "weights-pin"
   ],
@@ -105,6 +106,8 @@
     "adapters/stdlib/call-graph/README.md": "71c9201f11260d9184deb22788d2d70337075e3fab67c1b982ab392e6f128ba2",
     "adapters/stdlib/call-graph/call_graph.py": "9a40923e5290c3ec814c944b9303b728347092be1a01979006c89f801b950815",
     "adapters/stdlib/hook-pin/README.md": "bc76289ffba671a847552c73ce07eafc032d1163779dfbf86c1febbd4171fc98",
-    "adapters/stdlib/hook-pin/hook_pin.py": "762ac18c100919300656eda4f26d8a392641a230481c35aee7cf9f3d608ff973"
+    "adapters/stdlib/hook-pin/hook_pin.py": "762ac18c100919300656eda4f26d8a392641a230481c35aee7cf9f3d608ff973",
+    "adapters/stdlib/todo/README.md": "ddc88177110ed57c64a2d1bee5390ff53fea24bf96634512abc782cca4e60cb4",
+    "adapters/stdlib/todo/todo.py": "a873476219165f0921aade96b18c258d2a5a3e25a93cca4b9c0d120108d9949a"
   }
 }
