@@ -39,7 +39,7 @@ start    makes your box the first time, by the kernel's own `init`: your
          `--mirror REPO` is for a repository `code` and `fix` change: what
          rat writes (`--to`) is never a box's pile, an original, so the box
          reads a mirror of REPO's text kept beside it (BOX.rat/mirror),
-         brought current before each search.
+         brought current once a task and each file rat writes at once.
 servers  the model servers running on this machine, and what each offers
          (Willow's local-model).
 window   the window a model runs with, as its own server says it (Willow's
@@ -98,6 +98,7 @@ doesn't hold, as do the others, since nothing runs on a Willow that differs.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -105,6 +106,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import willow_pin
@@ -336,48 +338,109 @@ def mirror_path(box: Path) -> Path:
     return beside_path(box) / "mirror"
 
 
-def mirror(repo: Path, to: Path) -> tuple[int, int]:
+_LOCKS: dict[str, int] = {}  # the box locks this process holds, and how deep
+
+
+@contextlib.contextmanager
+def box_lock(box: Path):
+    """One writer at a time to what is kept beside the box, across processes
+    (osier's: flock on POSIX, msvcrt.locking on Windows, a lock file of its
+    own). The process that holds it may take it again. Waits for the other."""
+    path = str(beside(box) / ".lock")
+    if _LOCKS.get(path):
+        _LOCKS[path] += 1
+        try:
+            yield
+        finally:
+            _LOCKS[path] -= 1
+        return
+    with open(path, "a+b") as fh:
+        try:
+            import fcntl
+        except ImportError:  # Windows
+            import msvcrt
+
+            fh.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    continue  # LK_LOCK gives up after ten tries: wait on
+        else:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        _LOCKS[path] = 1
+        try:
+            yield
+        finally:
+            del _LOCKS[path]
+            if os.name == "nt":
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def mirrored(p: Path, q: Path) -> str:
+    """P brought to Q: "new", "changed", "" when Q is P already, or "gone"
+    when P is no file a mirror holds (a link, too big, binary) and Q was
+    taken out. Q is P whole or as it was, never part: copied beside it, then
+    renamed over it."""
+    st = p.stat() if p.is_file() and not p.is_symlink() else None
+    ok = st is not None and st.st_size <= MIRROR_MOST
+    try:
+        qs = q.stat()
+    except OSError:
+        qs = None
+    if ok and qs and qs.st_size == st.st_size and qs.st_mtime_ns == st.st_mtime_ns:
+        return ""
+    if ok:
+        with p.open("rb") as f:
+            ok = b"\0" not in f.read(8192)
+    if not ok:
+        if qs is None:
+            return ""
+        q.unlink()
+        return "gone"
+    q.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=q.parent, prefix=q.name + ".", suffix=".tmp")
+    os.close(fd)
+    try:
+        shutil.copy2(p, tmp)
+        os.replace(tmp, q)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+    return "changed" if qs else "new"
+
+
+def mirror(repo: Path, to: Path) -> tuple[int, int, int]:
     """TO made the same as REPO's text: each file under MIRROR_MOST bytes
     with no NUL in its first 8 KB, out of MIRROR_SKIP's folders and no link,
     copied when its size or time differ, and what REPO no longer has taken
-    out of TO. REPO is only read. (copied, taken out)."""
-    kept, copied = set(), 0
+    out of TO. REPO is only read. (new, changed, gone)."""
+    kept, count = set(), {"new": 0, "changed": 0, "gone": 0, "": 0}
     for top, dirs, names in os.walk(repo):
         dirs[:] = sorted(d for d in dirs if d not in MIRROR_SKIP
                          and not d.endswith(".egg-info")
                          and not os.path.islink(os.path.join(top, d)))  # fmt: skip
         for n in names:
             p = Path(top) / n
-            if p.is_symlink() or not p.is_file():
-                continue
-            st = p.stat()
-            if st.st_size > MIRROR_MOST:
-                continue
             rel = p.relative_to(repo)
-            q = to / rel
-            try:
-                qs = q.stat()
-                same = qs.st_size == st.st_size and qs.st_mtime_ns == st.st_mtime_ns
-            except OSError:
-                same = False
-            if not same:
-                with p.open("rb") as f:
-                    if b"\0" in f.read(8192):
-                        continue
-                q.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(p, q)
-                copied += 1
-            kept.add(rel)
-    gone = 0
+            got = mirrored(p, to / rel)
+            count[got] += 1
+            if got != "gone" and (to / rel).is_file():
+                kept.add(rel)
     for top, dirs, names in os.walk(to, topdown=False):
         for n in names:
             q = Path(top) / n
             if q.relative_to(to) not in kept:
                 q.unlink()
-                gone += 1
+                count["gone"] += 1
         if Path(top) != to and not os.listdir(top):
             os.rmdir(top)
-    return copied, gone
+    return count["new"], count["changed"], count["gone"]
 
 
 def mirror_of(box: Path) -> Path | None:
@@ -389,10 +452,25 @@ def mirror_of(box: Path) -> Path | None:
         return None
 
 
-def keep_mirror(box: Path, repo: Path) -> None:
-    """BOX's mirror brought current, when it is REPO's."""
-    if mirror_of(box) == repo:
-        mirror(repo, mirror_path(box))
+def keep_mirror(box: Path, repo: Path) -> tuple[int, int, int] | None:
+    """BOX's mirror brought current, when it is REPO's, one writer at a
+    time: (new, changed, gone), or None when BOX mirrors no REPO."""
+    if mirror_of(box) != repo:
+        return None
+    with box_lock(box):
+        return mirror(repo, mirror_path(box))
+
+
+def mirror_one(box: Path, repo: Path, p: Path) -> None:
+    """P, a file of REPO rat just wrote, brought to BOX's mirror alone, when
+    it mirrors REPO: no walk of the repository for one file."""
+    if mirror_of(box) != repo:
+        return
+    rel = p.resolve().relative_to(repo)
+    if MIRROR_SKIP & set(rel.parts) or any(x.endswith(".egg-info") for x in rel.parts):
+        return
+    with box_lock(box):
+        mirrored(p, mirror_path(box) / rel)
 
 
 def overlaps(a: Path, b: Path) -> bool:

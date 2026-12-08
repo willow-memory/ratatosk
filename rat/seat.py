@@ -6,7 +6,8 @@ Python 3.9+.
                            [--python PY]
 
 The box is one `start --mirror REPO` made: it reads a mirror of the
-repository kept beside it, brought current before each search, so the
+repository kept beside it, brought current at each task (each file rat
+writes at once, and after a command, the whole of it), so the
 repository, which rat writes, is never its pile. The repository is REPO
 (`--to`), or the folder you are in. It reads tasks, one a line; an
 empty line, or the end of input, ends it.
@@ -208,7 +209,6 @@ class Seat:
         return self.privacy.scrub(text, self.withheld)
 
     def places(self, words: str) -> str:
-        self.rt.keep_mirror(self.box, self.repo)
         doc = self.rt.read(self.box, words)
         if doc["state"] == "refused":
             return tools.problem(
@@ -496,6 +496,7 @@ class Seat:
             if not self.allowed(flag + diff(a["path"], before, after)):
                 return "The person said no to this edit. Don't make it again; Done, or another way."
             p.write_text(after, encoding="utf-8")
+            self.rt.mirror_one(self.box, self.repo, p)
             done = f"Edited {a['path']}. " + self.now(p, a["path"])
             return "\n".join([done, *notes, *filter(None, [self.checked("Edit", p)])])
         if t == "Write":
@@ -510,6 +511,7 @@ class Seat:
                 return "The person said no to this file. Don't write it again; Done, or another way."
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(a["content"], encoding="utf-8")
+            self.rt.mirror_one(self.box, self.repo, p)
             done = f"Wrote {a['path']}. " + self.now(p, a["path"])
             return "\n".join([done, *notes, *filter(None, [self.checked("Write", p)])])
         if t == "Bash":
@@ -522,6 +524,7 @@ class Seat:
             if not self.allowed(f"  $ {a['command']}"):
                 return "The person said no to this command. Don't run it again; Done, or another way."
             code, out = tools.run(repo, argv)
+            self.rt.keep_mirror(self.box, self.repo)  # a command may change any file
             self.hook("hook-errors", "PostToolUse",
                       {"tool_name": "Bash", "tool_input": {"command": a["command"]}, "exit_code": code})  # fmt: skip
             return f"exit {code}\n{out}"
@@ -564,6 +567,13 @@ class Seat:
 
     def task(self, task: str) -> int:
         self.seen_reads: dict = {}
+        moved = self.rt.keep_mirror(self.box, self.repo)  # once a task, not a search
+        if moved and any(moved):
+            self.say(
+                "  mirror {} new, {} changed, {} gone since the last task".format(
+                    *moved
+                )
+            )
         self.first = self.look(task)
         steps: list[tuple[str, str, str]] = []
         asked: dict = {}

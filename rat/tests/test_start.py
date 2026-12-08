@@ -140,12 +140,12 @@ def test_a_mirror_follows_the_repository_and_only_reads_it(tmp_path):
     (r / "a" / "one.py").write_text("one\n")
     (r / "two.py").write_text("two\n")
     m.mkdir()
-    assert runtime.mirror(r, m) == (2, 0)
-    assert runtime.mirror(r, m) == (0, 0), "nothing changed, nothing copied"
+    assert runtime.mirror(r, m) == (2, 0, 0)
+    assert runtime.mirror(r, m) == (0, 0, 0), "nothing changed, nothing copied"
     (r / "two.py").write_text("two, changed\n")
     (r / "a" / "one.py").unlink()
     (r / "a").rmdir()
-    assert runtime.mirror(r, m) == (1, 1)
+    assert runtime.mirror(r, m) == (0, 1, 1)
     assert (m / "two.py").read_text() == "two, changed\n"
     assert not (m / "a").exists(), "a folder emptied is taken out"
     assert sorted(p.name for p in r.iterdir()) == ["two.py"]
@@ -176,3 +176,25 @@ def test_start_mirror_refuses_a_box_inside_the_repository(tmp_path):
     assert not (r / "box").exists()
     got = start(tmp_path, "--mirror", r, "--pile", r)
     assert got.returncode != 0
+
+
+def test_one_file_rat_wrote_goes_to_the_mirror_alone(tmp_path):
+    import runtime
+
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "a.py").write_text("a\n")
+    assert start(tmp_path, "--mirror", r).returncode == 0
+    box, m = tmp_path / "box", tmp_path / "box.rat" / "mirror"
+    (r / "b.py").write_text("b\n")
+    (r / "a.py").write_text("a, changed\n")
+    runtime.mirror_one(box, r, r / "a.py")
+    assert (m / "a.py").read_text() == "a, changed\n"
+    assert not (m / "b.py").exists(), "no walk: only the file named"
+    (r / "a.py").write_bytes(b"now\0binary")
+    runtime.mirror_one(box, r, r / "a.py")
+    assert not (m / "a.py").exists(), "a file a mirror can't hold leaves it"
+    assert runtime.keep_mirror(box, r) == (1, 0, 0)
+    assert runtime.keep_mirror(box, tmp_path) is None, "not the repository it mirrors"
+    with runtime.box_lock(box), runtime.box_lock(box):
+        pass  # the process that holds it takes it again

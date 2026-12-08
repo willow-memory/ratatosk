@@ -120,7 +120,9 @@ The repository is what rat writes (`--to`, or the folder you are in), so it
 is never a box's pile: Willow's rule is that nothing changes an original.
 `start --mirror` lays the box on a mirror of the repository's text, kept
 beside it (`~/proj-box.rat/mirror`; no `.git`, no binary, nothing over a
-megabyte), brought current before each search. `code` and `fix` refuse a
+megabyte), brought current once a task, and each file rat writes at once
+(a command, the whole of it), one writer at a time and each file whole
+(osier's box lock and atomic write). `code` and `fix` refuse a
 `--to` that is what a box reads, or holds it.
 
     > raise the retry limit to 5

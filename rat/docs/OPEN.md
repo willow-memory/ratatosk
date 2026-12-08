@@ -46,9 +46,12 @@ with it. Each is a question for the owner before it is built.
 
 - **The repository is `--to` (2026-12-08)**, the owner's choice for a rat
   card in Willow: rat writes it, so it is never a box's pile, and the box
-  reads a mirror of it kept beside the box. The mirror copies every text
-  file, so a large repository costs its size again, and it is walked before
-  each search; a repository of tens of thousands of files is untried.
+  reads a mirror of it kept beside the box. It is walked once a task, not
+  a search, and a file rat writes goes to it alone; on 30,000 files the
+  first mirror took 4.5 s, each task's walk 1.3 s, one file half a
+  millisecond. It still costs the repository's text again on disk (119 MB
+  for 119 MB); hard links would cost none, but a write to the repository
+  would then change the box's pile under it.
 
 - **No benchmark.** `fix` has plant.py and QuixBugs; the seat, which is
   the part meant to replace Claude Code's command line, has nothing that
