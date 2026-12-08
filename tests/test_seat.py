@@ -527,3 +527,137 @@ def test_a_file_the_repository_gained_after_start_is_found(repo, server):
     assert "src/backoff.py" in server.sent[0]["messages"][-1]["content"]
     mirror = repo.parent / "box.rat" / "mirror" / "src" / "backoff.py"
     assert mirror.read_text() == "BACKOFF_SECONDS = 2\n"
+
+
+def test_the_places_a_task_names_are_steps_or_forks_as_the_forge_finds_them(tmp_path):
+    import seat
+
+    r = tmp_path / "repo"
+    (r / "tests").mkdir(parents=True)
+    (r / "net.py").write_text(
+        'RETRY_LIMIT = 3\n\n\ndef retry(f):\n    """Call f again."""\n\n\ndef run():\n    pass\n'
+    )
+    (r / "jobs.py").write_text("def retry():\n    pass\n")
+    (r / "tests" / "test_net.py").write_text("def retry_limit():\n    pass\n")
+    rows = seat.rows_of(r)
+    steps, forks = seat.placed("raise the retry limit and run it", rows)
+    assert steps == {"retry limit": "net.py:1 RETRY_LIMIT"}, (
+        "tests aside; run is ordinary"
+    )
+    assert forks == {}, "retry is said better by retry limit"
+    steps, forks = seat.placed("make retry wait longer", rows)
+    assert steps == {} and forks == {"retry": ["jobs.py:1 retry", "net.py:4 retry"]}
+
+
+def test_with_plan_the_model_plans_first_and_the_plan_waits_on_your_yes(repo, server):
+    server.replies = [
+        "1. src/net.py, RETRY_LIMIT: set it to 5.",
+        READ,
+        act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 5"),
+        DONE,
+    ]
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "code", "--box", repo.parent / "box",
+         "--url", server.url, "--model", "m", "--to", repo, "--plan", "yes"],
+        input="raise the retry limit to 5\ny\ny\n\n", capture_output=True, text=True,
+        cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "places 1 the task names" in got.stdout
+    assert "plan\n    1. src/net.py, RETRY_LIMIT: set it to 5." in got.stdout
+    assert "response_format" not in server.sent[0], "a plan is free form"
+    assert "retry limit: src/net.py:" in server.sent[0]["messages"][-1]["content"]
+    assert (
+        "The plan, which the person allowed:"
+        in server.sent[1]["messages"][1]["content"]
+    )
+    assert "RETRY_LIMIT = 5" in (repo / "src" / "net.py").read_text()
+
+
+def test_a_plan_you_say_no_to_changes_nothing(repo, server):
+    server.replies = ["1. src/net.py: set RETRY_LIMIT to 5."]
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "code", "--box", repo.parent / "box",
+         "--url", server.url, "--model", "m", "--to", repo, "--plan", "yes"],
+        input="raise the retry limit to 5\nn\n\n", capture_output=True, text=True,
+        cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert "not planned; nothing was changed" in got.stdout
+    assert len(server.sent) == 1
+    assert "RETRY_LIMIT = 3" in (repo / "src" / "net.py").read_text()
+
+
+def test_another_model_can_write_the_plan(repo, server):
+    server.replies = [
+        "1. src/net.py, RETRY_LIMIT: set it to 5.",
+        READ,
+        act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 5"),
+        DONE,
+    ]
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "code", "--box", repo.parent / "box",
+         "--url", server.url, "--model", "coder", "--to", repo, "--plan", "yes",
+         "--plan-url", server.url, "--plan-model", "planner"],
+        input="raise the retry limit to 5\ny\ny\n\n", capture_output=True, text=True,
+        cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert [m["model"] for m in server.sent] == ["planner", "coder", "coder", "coder"]
+
+
+def test_a_planner_without_a_plan_is_refused(repo, server):
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "code", "--box", repo.parent / "box",
+         "--url", server.url, "--model", "coder", "--to", repo, "--plan-model", "planner"],
+        input="", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert got.returncode == 2 and "only with --plan yes" in got.stderr
+    assert server.sent == []
+
+
+def allowed_tools(sent: dict) -> list[str]:
+    f = sent["response_format"]
+    schema = f["json_schema"]["schema"] if "json_schema" in f else f["schema"]
+    return [a["properties"]["tool"]["enum"][0] for a in schema["anyOf"]]
+
+
+def test_a_file_asked_for_again_turns_the_next_reply_from_read(repo, server):
+    other = act("Read", path="README.md")
+    server.replies = [READ, other, READ, DONE]
+    got = code(repo, server, "read it")
+    assert got.returncode == 0
+    assert (
+        "next   not Read again: one of Search, Glob, Edit, Write, Bash, Done"
+        in got.stdout
+    )
+    assert [allowed_tools(s) for s in server.sent][2:] == [
+        ["Search", "Read", "Glob", "Edit", "Write", "Bash", "Done"],
+        ["Search", "Glob", "Edit", "Write", "Bash", "Done"],
+    ]
+
+
+def test_the_same_reply_twice_turns_the_next_from_that_tool(repo, server):
+    glob = act("Glob", pattern="*")
+    server.replies = [glob, glob, DONE]
+    got = code(repo, server, "wander")
+    assert got.returncode == 0, got.stdout
+    assert "Glob" not in allowed_tools(server.sent[2])
+    assert "Glob" in allowed_tools(server.sent[1])
+
+
+def test_an_edit_whose_old_is_a_tests_line_says_where_it_is_and_shows_the_file(
+    repo, server
+):
+    tested(repo)
+    wrong = act("Edit", path="src/net.py", old="assert net.RETRY_LIMIT == 5", new="x")
+    server.replies = [READ, wrong, READ, DONE]
+    got = code(repo, server, "raise the retry limit")
+    assert got.returncode == 0, got.stdout
+    said = told(server, 2)
+    assert said.startswith("Result:\nold was not found in src/net.py.\n"
+                           "That text is in tests/test_net.py, not src/net.py")  # fmt: skip
+    assert "It is now:\n" in said and "RETRY_LIMIT = 3" in said, "the file, shown"
+    assert said.endswith("src/net.py is short: Write it whole, which needs no old.")
+    assert told(server, 3).startswith("Result:\nYou read src/net.py"), (
+        "it counts as read"
+    )

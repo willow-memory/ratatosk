@@ -53,9 +53,15 @@ with it. Each is a question for the owner before it is built.
   for 119 MB); hard links would cost none, but a write to the repository
   would then change the box's pile under it.
 
-- **No benchmark.** `fix` has plant.py and QuixBugs; the seat, which is
-  the part meant to replace Claude Code's command line, has nothing that
-  says how often a task ends done and right.
+- **A small benchmark (2026-12-08).** exercise.py gives Exercism's Python
+  exercises (the set Aider's benchmark uses) to the seat, y to everything,
+  and lets each exercise's unchanged tests decide. On five, the 3B coder
+  passed 1. A plan first passed 0, written by the coder (a plan of
+  process, not of code) or by a 3B instruct model (neater, but wrong:
+  "return None" where the tests want False). Every miss ended in the model
+  repeating itself: first reading a file it had, which the next reply's
+  grammar now turns away from, then editing with a test's line as `old`,
+  which the seat now answers with where that text is and the file itself.
 - **It doesn't use fix's stages.** A test that fails after an edit goes
   straight back to the model. The book, code's own fix, the shapes, the
   one-token and one-statement changes, and the trim could all come first.
