@@ -1,0 +1,58 @@
+base64-1      if not to if    NOT fixed           by not located   0 model calls      1s
+base64-2      True to None    NOT fixed           by none          6 model calls    279s
+base64-3      - 1 to 0        NOT fixed           by none          3 model calls    391s
+calendar-1    or to and       fixed     as it was by model         3 model calls     46s
+calendar-2    0 to 1          NOT fixed           by not located   0 model calls      2s
+calendar-3    - to +          NOT fixed           by not located   0 model calls      2s
+colorsys-1    - to +          NOT fixed           by not located   0 model calls      0s
+colorsys-2    + to -          NOT fixed           by not located   0 model calls      0s
+colorsys-3    if not to if    NOT fixed           by not located   0 model calls      0s
+fractions-1   0 to 2          NOT fixed           by not located   0 model calls      1s
+fractions-2   0 to 1          NOT fixed           by none          3 model calls    304s
+fractions-3   2 to 1          NOT fixed           by not located   0 model calls      1s
+getopt-1      0 to None       fixed     as it was by model         3 model calls    116s
+getopt-2      1 to 0          NOT fixed           by none          9 model calls    538s
+getopt-3      None to 0       fixed     as it was by model         3 model calls    526s
+graphlib-1    None to 0       NOT fixed           by none          6 model calls    854s
+graphlib-2    True to None    fixed     as it was by model         3 model calls    139s
+graphlib-3    and to or       NOT fixed           by none          3 model calls    348s
+netrc-1       if not to if    NOT fixed           by not located   0 model calls      0s
+netrc-2       and to or       NOT fixed           by none          6 model calls    971s
+netrc-3       0 to 1          NOT fixed           by none          3 model calls    263s
+quopri-1      2 to 1          NOT fixed           by none          3 model calls    485s
+quopri-2      0 to - 1        NOT fixed           by none          3 model calls    250s
+quopri-3      0 to 1          NOT fixed           by none          0 model calls    120s
+sched-1       None to 0       fixed     as it was by model         3 model calls    333s
+sched-2       False to True   NOT fixed           by none          3 model calls    621s
+sched-3       - to +          NOT fixed           by not located   0 model calls      1s
+5 of 27 fixed, 5 as they were; 63 model calls
+===== FULL
+base64-1      if not to if    NOT fixed           by not located   0 model calls      1s
+base64-2      True to None    fixed     otherwise by starter shape 3 model calls    361s
+base64-3      - 1 to 0        NOT fixed           by none          3 model calls    676s
+calendar-1    or to and       fixed     as it was by starter shape 0 model calls     36s
+calendar-2    0 to 1          NOT fixed           by not located   0 model calls      3s
+calendar-3    - to +          NOT fixed           by not located   0 model calls      2s
+colorsys-1    - to +          NOT fixed           by not located   0 model calls      0s
+colorsys-2    + to -          NOT fixed           by not located   0 model calls      0s
+colorsys-3    if not to if    NOT fixed           by not located   0 model calls      0s
+fractions-1   0 to 2          NOT fixed           by not located   0 model calls      1s
+fractions-2   0 to 1          fixed     as it was by starter shape 0 model calls     15s
+fractions-3   2 to 1          NOT fixed           by not located   0 model calls      1s
+getopt-1      0 to None       fixed     as it was by model         3 model calls    199s
+getopt-2      1 to 0          NOT fixed           by none          9 model calls    778s
+getopt-3      None to 0       fixed     as it was by model         3 model calls    604s
+graphlib-1    None to 0       NOT fixed           by none          6 model calls    215s
+graphlib-2    True to None    fixed     as it was by model         3 model calls    334s
+graphlib-3    and to or       NOT fixed           by none          3 model calls    207s
+netrc-1       if not to if    NOT fixed           by not located   0 model calls      0s
+netrc-2       and to or       NOT fixed           by none          6 model calls    706s
+netrc-3       0 to 1          NOT fixed           by none          3 model calls     55s
+quopri-1      2 to 1          NOT fixed           by none          3 model calls    228s
+quopri-2      0 to - 1        NOT fixed           by none          3 model calls    269s
+quopri-3      0 to 1          NOT fixed           by none          0 model calls    120s
+sched-1       None to 0       fixed     otherwise by starter shape 0 model calls    606s
+sched-2       False to True   NOT fixed           by none          3 model calls    338s
+sched-3       - to +          NOT fixed           by not located   0 model calls      1s
+7 of 27 fixed, 5 as they were; 51 model calls
+===== DONE

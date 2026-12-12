@@ -1,0 +1,16 @@
+part 1/4: 14 plants, 1427s last time for 14 of them
+base64-1      if not to if    NOT fixed           by not located   0 model calls      1s
+calendar-1    or to and       fixed     as it was by starter shape 0 model calls     33s
+calendar-2    0 to 1          fixed     as it was by starter shape 0 model calls     23s
+calendar-3    - to +          NOT fixed           by none          9 model calls    384s
+colorsys-1    - to +          NOT fixed           by none          9 model calls    348s
+colorsys-2    + to -          fixed     as it was by starter shape 0 model calls      2s
+fractions-1   0 to 2          NOT fixed           by none          9 model calls    146s
+fractions-3   2 to 1          fixed     as it was by starter shape 3 model calls     62s
+getopt-2      1 to 0          NOT fixed           by none          12 model calls    542s
+graphlib-1    None to 0       NOT fixed           by none          15 model calls    615s
+graphlib-2    True to None    fixed     as it was by model         3 model calls    290s
+netrc-1       if not to if    NOT fixed           by starter shape 0 model calls      4s
+netrc-3       0 to 1          NOT fixed           by starter shape 3 model calls     56s
+sched-3       - to +          NOT fixed           by none          9 model calls   1135s
+5 of 14 fixed, 5 as they were; 72 model calls

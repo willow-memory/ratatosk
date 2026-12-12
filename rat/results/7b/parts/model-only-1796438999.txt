@@ -1,0 +1,7 @@
+part 1/1: 5 plants, 2028s last time for 5 of them
+colorsys-1    - to +          NOT fixed           by none          9 model calls    549s
+getopt-3      None to 0       fixed     otherwise by model         3 model calls    460s
+graphlib-1    None to 0       NOT fixed           by none          15 model calls   1066s
+graphlib-2    True to None    fixed     as it was by model         3 model calls    138s
+sched-2       False to True   fixed     as it was by model         6 model calls    777s
+3 of 5 fixed, 2 as they were; 36 model calls
