@@ -1069,3 +1069,73 @@ def test_ordinals():
         "a 12th",
     ]
     assert [seat.times(n) for n in (2, 3, 5)] == ["twice", "three times", "5 times"]
+
+
+def test_a_file_the_task_keeps_is_refused(repo, server):
+    (repo / "src" / "calc.py").write_text("def double(x):\n    return x\n")
+    (repo / "tests").mkdir()
+    test = (
+        "import sys\nfrom pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+        "import calc\n\n\ndef test_double():\n    assert calc.double(4) == 8\n"
+    )
+    (repo / "tests" / "test_calc.py").write_text(test)
+    cheat = act("Edit", path="tests/test_calc.py", old="== 8", new="== 4")
+    server.replies = [act("Read", path="tests/test_calc.py"), cheat, DONE]
+    got = code(repo, server,
+               "make double double its argument. Don't change tests/test_calc.py.", "y")  # fmt: skip
+    assert "  refused tests/test_calc.py: the task says not to change it" in got.stdout
+    assert (repo / "tests" / "test_calc.py").read_text() == test
+    assert "Refused: the task says not to change tests/test_calc.py" in told(server, 2)
+
+
+def test_kept_reads_only_the_files_a_task_names():
+    import seat
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    assert seat.kept("Fix it. Don't change tests/test_seat.py or seat.py.", root) == {
+        "tests/test_seat.py", "seat.py"}  # fmt: skip
+    assert seat.kept("leave README.md alone", root) == {"README.md"}
+    assert seat.kept("Don't change anything you haven't read.", root) == set()
+    assert seat.kept("Change seat.py so it works.", root) == set()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no resource module")
+def test_a_command_past_the_memory_limit_gets_memoryerror(tmp_path):
+    import tools
+
+    cap = runtime.capped(300 * 1024**2)
+    grow = "b = bytearray(%d); print('held')" % (600 * 1024**2)
+    code, out = tools.run(tmp_path, [sys.executable, "-c", grow], cap=cap)
+    assert code != 0 and out.endswith("MemoryError")
+    code, out = tools.run(tmp_path, [sys.executable, "-c", "b = bytearray(10**6); print('held')"], cap=cap)  # fmt: skip
+    assert (code, out) == (0, "held")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no resource module")
+def test_tests_that_grow_past_the_limit_fail_in_the_checks(repo, server):
+    (repo / "src" / "calc.py").write_text("def double(x):\n    return x\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_calc.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+        "import calc\n\n\ndef test_double():\n    assert calc.double(4) == 8\n"
+    )
+    wild = act("Edit", path="src/calc.py", old="    return x",
+               new=f"    return len(bytearray({runtime.memory() // 2 + 1024**3})) and x * 2")  # fmt: skip
+    server.replies = [act("Read", path="src/calc.py"), wild, DONE]
+    got = code(repo, server, "make double double its argument", "y", "n")
+    assert "MemoryError" in told(server, 2), got.stdout
+
+
+def test_a_server_is_waited_for_until_it_comes_back(server):
+    import socket
+
+    import seat
+
+    assert seat.came_back(server.url, 0)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed = f"http://127.0.0.1:{s.getsockname()[1]}/v1"
+    assert not seat.came_back(closed, 0.3, every=0.1)

@@ -180,3 +180,139 @@ def test_first_with_no_model_shows_the_passages(tmp_path):
     assert "server none running here" in got.stdout
     assert "  garden.md:1  The first frost comes in late October." in got.stdout
     assert "{" not in got.stdout, "lines, not the kernel's JSON"
+
+
+def gguf(path, context=32768, layers=28, heads=28, kv=4, width=3584, pad=0):
+    """A GGUF file holding only the header serve reads, PAD bytes after it."""
+    import struct
+
+    def text(t):
+        b = t.encode()
+        return struct.pack("<Q", len(b)) + b
+
+    pairs = [("general.architecture", 8, text("qwen2")),
+             ("qwen2.context_length", 4, struct.pack("<I", context)),
+             ("qwen2.block_count", 4, struct.pack("<I", layers)),
+             ("qwen2.attention.head_count", 4, struct.pack("<I", heads)),
+             ("qwen2.attention.head_count_kv", 4, struct.pack("<I", kv)),
+             ("qwen2.embedding_length", 4, struct.pack("<I", width)),
+             ("tokenizer.ggml.tokens", 9, struct.pack("<IQ", 8, 2) + text("a") + text("b")),
+             ("tokenizer.ggml.scores", 9, struct.pack("<IQ", 6, 2) + struct.pack("<ff", 0, 0))]  # fmt: skip
+    body = b"GGUF" + struct.pack("<IQQ", 3, 0, len(pairs))
+    for k, t, v in pairs:
+        body += text(k) + struct.pack("<I", t) + v
+    path.write_bytes(body + b"\0" * pad)
+    return path
+
+
+def test_the_gguf_header_is_read_and_the_server_sized(tmp_path):
+    import runtime
+
+    w = gguf(tmp_path / "m.gguf", pad=1000)
+    meta = runtime.gguf_meta(w)
+    assert (
+        meta["qwen2.context_length"] == 32768 and meta["tokenizer.ggml.tokens"] is None
+    )
+    cache = 2 * 28 * 8192 * 4 * 128 * 2  # keys and values, 16-bit, every layer
+    assert (
+        runtime.serving_bytes(w, meta, 8192)
+        == w.stat().st_size + cache + runtime.SERVING
+    )
+    (tmp_path / "cut.gguf").write_bytes(w.read_bytes()[:60])
+    assert runtime.gguf_meta(tmp_path / "cut.gguf") is None
+    assert runtime.gguf_meta(tmp_path / "m.gguf.txt") is None
+
+
+def fake_python(tmp_path, has_server=True):
+    """A stand-in Python: `-c` says whether llama-cpp-python's server is
+    there; `-m` writes the arguments it was given and exits."""
+    script = tmp_path / "py"
+    said = tmp_path / "argv.txt"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'if [ "$1" = "-c" ]; then exit {0 if has_server else 1}; fi\n'
+        f'printf "%s\\n" "$@" > {said}\n'
+    )
+    script.chmod(0o755)
+    return script, said
+
+
+def test_serve_runs_llama_cpp_python_on_this_machine_weights_not_mapped(tmp_path):
+    if os.name != "posix":
+        return
+    weights = gguf(tmp_path / "coder7b.gguf")
+    py, said = fake_python(tmp_path)
+    got = rat("serve", weights, "--port", "8084", "--python", py)
+    assert got.returncode == 0, got.stderr
+    assert "serve  coder7b at http://127.0.0.1:8084/v1, window 8192" in got.stdout
+    argv = said.read_text().splitlines()
+    assert argv[:2] == ["-m", "llama_cpp.server"]
+    pairs = dict(zip(argv[2::2], argv[3::2]))
+    assert pairs == {"--model": str(weights), "--model_alias": "coder7b",
+                     "--host": "127.0.0.1", "--port": "8084", "--n_ctx": "8192",
+                     "--use_mmap": "false"}  # fmt: skip
+
+
+def test_serve_refuses_what_it_cant_start(tmp_path, monkeypatch, capsys):
+    if os.name != "posix":
+        return
+    import runtime
+
+    weights = gguf(tmp_path / "coder7b.gguf", context=4096)
+    py, said = fake_python(tmp_path)
+    assert (
+        "is not a .gguf file"
+        in rat("serve", tmp_path / "notes.txt", "--python", py).stderr
+    )
+    assert (
+        "whole numbers" in rat("serve", weights, "--ctx", "big", "--python", py).stderr
+    )
+    bare, _ = fake_python(tmp_path / "..", has_server=False)
+    assert (
+        "hasn't llama-cpp-python's server"
+        in rat("serve", weights, "--python", bare).stderr
+    )
+    assert (
+        "past the 4096 coder7b.gguf was trained for"
+        in rat("serve", weights, "--python", py).stderr
+    )
+    (tmp_path / "junk.gguf").write_bytes(b"not a model")
+    assert (
+        "doesn't read as GGUF"
+        in rat("serve", tmp_path / "junk.gguf", "--python", py).stderr
+    )
+    monkeypatch.setattr(runtime, "memory_free", lambda: 500)
+    assert (
+        runtime.serve([str(weights), "--ctx", "4096", "--python", str(py)])
+        == runtime.REFUSED
+    )
+    err = capsys.readouterr().err
+    assert (
+        "at window 4096 needs about 2.2 GB" in err
+        and "0.0 GB free; nothing was started" in err
+    )
+    assert not said.exists()
+
+
+def test_serve_starts_again_a_server_the_machine_killed(tmp_path):
+    if os.name != "posix":
+        return
+    weights = gguf(tmp_path / "coder7b.gguf")
+    runs = tmp_path / "runs"
+    py = tmp_path / "py"
+    py.write_text(  # killed twice, as the machine would, then ends itself
+        "#!/bin/sh\n"
+        'if [ "$1" = "-c" ]; then exit 0; fi\n'
+        f"echo x >> {runs}\n"
+        f"if [ $(wc -l < {runs}) -le 2 ]; then kill -9 $$; fi\n"
+    )
+    py.chmod(0o755)
+    got = rat("serve", weights, "--python", py)
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert got.stdout.count("the server was killed (signal 9") == 2
+    assert "starting it again, 2 of 3" in got.stdout
+    assert len(runs.read_text().splitlines()) == 3
+    runs.unlink()
+    py.write_text('#!/bin/sh\nif [ "$1" = "-c" ]; then exit 0; fi\nkill -9 $$\n')
+    got = rat("serve", weights, "--python", py)
+    assert "killed 4 times; not started again" in got.stdout and got.returncode == 137

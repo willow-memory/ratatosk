@@ -183,8 +183,17 @@ def post(url: str, model: str, text: str, run: int, most: int = 1024) -> str:
     req = urllib.request.Request(url.rstrip("/") + "/chat/completions",
                                  data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})  # fmt: skip
-    with urllib.request.urlopen(req, timeout=900) as r:
-        doc = json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=900) as r:
+            doc = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError:
+        raise
+    except (urllib.error.URLError, ConnectionError):
+        # a server that was killed (serve starts it again) is waited for, once
+        if not seat.came_back(url, seat.BACK):
+            raise
+        with urllib.request.urlopen(req, timeout=900) as r:
+            doc = json.loads(r.read().decode("utf-8"))
     return doc["choices"][0]["message"]["content"] or ""
 
 

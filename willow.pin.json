@@ -1,7 +1,7 @@
 {
   "_what": "The Willow rat runs on: its commit, the add-ons it runs, and every file of them by SHA-256. willow_pin.py refuses a Willow whose files differ; repin is the one way to move it.",
   "willow": "https://github.com/willow-memory/Willow",
-  "commit": "342b01ac484a350026d4771ff81d9fbd6001c8eb",
+  "commit": "2dd36f8ab42c54d51035aece80fb212ccaa77b38",
   "add_ons": [
     "batch-ask",
     "call-graph",
@@ -43,7 +43,7 @@
     "adapters/stdlib/local-model/local_model.py": "c5c32dcb3251359ab683900394b9d4a0b5cbef67359c9dcc0768ddc749704b43",
     "adapters/stdlib/model-window/LICENSE-ratatosk": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "adapters/stdlib/model-window/NOTICE": "30f6ac6af2cb65ac5cacac70284c6159cfbb41c84f432f229a7644256f5be35a",
-    "adapters/stdlib/model-window/README.md": "9c41f488732e9f89119112d4fda356eb2f2a1bbe0e83e8c69a2321d87c448645",
+    "adapters/stdlib/model-window/README.md": "9b17f976f19120269ab6d2235628acaec701adce5e3e98fac8b17a7b9876350c",
     "adapters/stdlib/model-window/model_window.py": "7558a545d5633da96b0ddba99881988993d6daeb73e831010f1a3acc5a60fc67",
     "adapters/stdlib/openai-compatible/README.md": "20d1f539be937cc2b255c36d23166832b953cb38a35272c90a37dcd3158e87f6",
     "adapters/stdlib/openai-compatible/openai_compatible.py": "d36685f9d34749e2470c7a1f6f83bcda3024fd3355944e12ff87f3f340abe39f",
@@ -74,7 +74,7 @@
     "adapters/stdlib/same-way/same_way.py": "e18ba05f98726b8c8fb8e9bf2bdbbf2437ae2f6007696a05465e1beff2b467bd",
     "adapters/stdlib/sentence-check/LICENSE-willows-grove": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "adapters/stdlib/sentence-check/NOTICE": "1c09cf74031779ce43c5e62aa07ba9cf16957329126b9ed336e41a0e942041e7",
-    "adapters/stdlib/sentence-check/README.md": "efc9ae687c5927713531161c4448775cf9f1906e3b0a768edc1d068027ea6752",
+    "adapters/stdlib/sentence-check/README.md": "e665297476f4f06ca38b39709ba24c5e8747721b84198945b9ef5d4446a4a257",
     "adapters/stdlib/sentence-check/example-boxes.json": "4a4efba431ebb69f24a398966913febd71de39b2e8d429e4671e5432a5286aec",
     "adapters/stdlib/sentence-check/sentence_check.py": "9ee661b4170c181996a7464e3239857f9b1da0810aacbdf722b4f499ea36ab73",
     "adapters/stdlib/habits/README.md": "bdb31d5faf0e4060497b22f456164178d48ed7612e5e8bcf1584bc18e6513ef4",

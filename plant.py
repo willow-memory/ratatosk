@@ -71,6 +71,12 @@ import time
 import tokenize
 from pathlib import Path
 
+import runtime
+
+#: a plant's tests, and rat fix on it, are held to half this machine's memory,
+#: as a seat with no card holds its tests
+HELD = runtime.capped(runtime.memory() // 2 or None)
+
 HERE = Path(__file__).resolve().parent
 MODULES = ("base64", "calendar", "colorsys", "fractions", "getopt", "graphlib",
            "netrc", "quopri", "sched")  # fmt: skip
@@ -88,10 +94,6 @@ FIXES = (
 STARTER_FLOOR = 15  # fix-book's starter shapes: fixes made 15 times or more
 SKIP = {tokenize.NL, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT,
         tokenize.ENDMARKER, tokenize.ENCODING, tokenize.NEWLINE}  # fmt: skip
-#: the most memory a plant's tests, or the rat fix run on it, may take: a
-#: planted bug can make a test grow without end, and the machine is shared
-MEMORY = 3 * 1024**3
-
 
 _NO_MODEL = {"a kept fix": "book", "code's own fix": "code", "a fix most people make": "starter shape",
              "a one-token change": "one-token change", "a change of one statement": "statement change"}  # fmt: skip
@@ -112,15 +114,6 @@ def credit(out: str, ok: bool, code_only: bool) -> str:
     if rows:
         return max(rows)[1] if ok or max(rows)[1] != "model" else "none"
     return "unknown" if ok and code_only else "model" if ok else "none"
-
-
-def capped() -> None:
-    """In the child, before it runs: its memory held to MEMORY, so a test
-    that grows without end fails with MemoryError instead of the machine
-    killing whatever is biggest."""
-    import resource
-
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
 
 
 CONFTEST = "import sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n"
@@ -344,7 +337,7 @@ def tests_pass(repo: Path, module: str, python: str) -> tuple[bool, str]:
         got = subprocess.run(
             [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"test/test_{module}.py"],
             cwd=repo, capture_output=True, text=True, timeout=120, check=False,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, preexec_fn=capped,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, **HELD,
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return False, "timed out"
@@ -499,7 +492,7 @@ def run(o: dict) -> int:
                 [*rt, "fix", "--box", work / "box", "--to", work / "repo", "--python", python,
                  *asked, f"test/test_{p['module']}.py"],
                 input="y\n" * 12, capture_output=True, text=True, timeout=1800, check=False,
-                preexec_fn=capped,
+                **HELD,
             )  # fmt: skip
             out = got.stdout
         except subprocess.TimeoutExpired:

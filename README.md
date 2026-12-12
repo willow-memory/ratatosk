@@ -31,6 +31,15 @@ question and the same box is used. `--model NAME` picks the model, `--url`
 a server on a port of its own. It needs Willow beside rat, or rat's bundle
 (below); everything after that is the sections that follow.
 
+No server yet? With llama-cpp-python's server installed
+(`pip install 'llama-cpp-python[server]'`) and a `.gguf`:
+
+    python runtime.py serve ~/models/qwen2.5-3b-instruct.gguf
+
+runs it on this machine only, at port 8080 where `first` looks, the weights
+read into memory once rather than mapped from the file, which on a CPU that
+repacks them halves what it holds (the 7B coder: 6.9 GB, not 11.2).
+
 ## Set it up
 
 You need Python 3.9 or newer and a Willow git checkout that has the commit

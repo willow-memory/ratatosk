@@ -167,12 +167,15 @@ def argv_of(command: str) -> tuple[list[str] | None, str]:
     return argv, ""
 
 
-def run(repo: Path, argv: list[str], most: int = MOST) -> tuple[int, str]:
-    """(exit code, what it printed), in REPO; a timeout kills its whole group."""
+def run(
+    repo: Path, argv: list[str], most: int = MOST, cap: dict | None = None
+) -> tuple[int, str]:
+    """(exit code, what it printed), in REPO; a timeout kills its whole group.
+    CAP: Popen's arguments that hold its memory (runtime.capped)."""
     try:
         proc = subprocess.Popen(argv, cwd=repo, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                text=True, errors="replace", start_new_session=True)  # fmt: skip
+                                text=True, errors="replace", start_new_session=True, **(cap or {}))  # fmt: skip
     except OSError as e:
         return 127, problem(f"{argv[0]} didn't start: {e.strerror}.")
     try:

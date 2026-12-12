@@ -6,6 +6,7 @@
                             [--words FILE]
     python runtime.py start --box BOX --key FILE --mirror REPO [--words FILE]
     python runtime.py servers [--url URL ...]
+    python runtime.py serve WEIGHTS [--port N] [--ctx N] [--threads N] [--python PY]
     python runtime.py window --url URL --model NAME [--ctx N]
     python runtime.py ask --box BOX QUESTION
     python runtime.py suggest --box BOX [--weights FILE] [--url URL ...] [--model NAME ...]
@@ -49,6 +50,19 @@ start    makes your box the first time, by the kernel's own `init`: your
          brought current once a task and each file rat writes at once.
 servers  the model servers running on this machine, and what each offers
          (Willow's local-model).
+serve    runs llama-cpp-python's server on WEIGHTS (a .gguf), on this machine
+         only (127.0.0.1, port 8080 unless `--port`), named by the file's
+         stem, window `--ctx` (8192), in PY (`--python`, this Python by
+         default, which needs llama-cpp-python[server]), until you stop it.
+         The weights are read into memory once, not mapped from the file:
+         mapped, a CPU that repacks them holds them twice (the 7B coder:
+         11.2 GB mapped, 6.9 GB not, the same speed). Refused when the
+         file's header doesn't read, when `--ctx` is past the window the
+         model was trained for, or when this machine hasn't free about what
+         the server will hold: the weights, the window's cache, 2 GB more.
+         A server the machine kills is started again, 3 times at most; a
+         sitting (`code`) or `fix` waiting on it waits up to 300 seconds for
+         it to answer again, then asks again.
 window   the window a model runs with, as its own server says it (Willow's
          model-window).
 ask      the passages your box holds for the question, with no model: the
@@ -972,7 +986,8 @@ def first(argv: list[str]) -> int:
             print(f"server {name} at {url}: {offers}")
     else:
         print("server none running here: start one (Ollama, llama.cpp's llama-server, "
-              "LM Studio, ...) for a model's answer")  # fmt: skip
+              "LM Studio, ...), or `python runtime.py serve MODEL.gguf`, "
+              "for a model's answer")  # fmt: skip
     url = running[0][1] if running else ""
     if not model and running:
         model = running[0][2].split(", ")[0]
@@ -1005,6 +1020,153 @@ def first(argv: list[str]) -> int:
     return suggest(["--box", str(box), "--url", url, "--model", model, question])
 
 
+def serve(argv: list[str]) -> int:
+    """llama-cpp-python's server on WEIGHTS, on this machine only, the
+    weights read into memory once (not mapped), in the foreground."""
+    usage = "serve WEIGHTS [--port N] [--ctx N] [--threads N] [--python PY]"
+    flags = {"--port": "8080", "--ctx": "8192", "--threads": "", "--python": ""}
+    weights, rest = None, list(argv)
+    while rest:
+        if rest[0] in flags and len(rest) > 1:
+            flags[rest[0]], rest = rest[1], rest[2:]
+        elif weights is None and not rest[0].startswith("--"):
+            weights, rest = Path(rest[0]).expanduser().resolve(), rest[1:]
+        else:
+            return refuse(usage)
+    if weights is None:
+        return refuse(usage)
+    if not weights.is_file() or weights.suffix != ".gguf":
+        return refuse(f"{weights} is not a .gguf file")
+    numbers = ("--port", "--ctx") + (("--threads",) if flags["--threads"] else ())
+    if not all(flags[f].isdigit() and int(flags[f]) > 0 for f in numbers):
+        return refuse(f"{', '.join(numbers)} are whole numbers above 0")
+    py = flags["--python"] or sys.executable
+    has = subprocess.run(
+        [py, "-c", "import llama_cpp.server"], capture_output=True, check=False
+    )
+    if has.returncode != 0:
+        return refuse(
+            f"{py} hasn't llama-cpp-python's server: pip install 'llama-cpp-python[server]'"
+        )
+    ctx, meta = int(flags["--ctx"]), gguf_meta(weights)
+    if meta is None:
+        return refuse(f"{weights} doesn't read as GGUF")
+    arch = meta.get("general.architecture", "")
+    trained = meta.get(f"{arch}.context_length")
+    if isinstance(trained, int) and ctx > trained:
+        return refuse(
+            f"--ctx {ctx} is past the {trained} {weights.name} was trained for"
+        )
+    need, free = serving_bytes(weights, meta, ctx), memory_free()
+    if free is not None and need > free:
+        return refuse(f"{weights.name} at window {ctx} needs about {need / 1024**3:.1f} GB "
+                      f"and this machine has {free / 1024**3:.1f} GB free; nothing was started")  # fmt: skip
+    name = weights.stem
+    print(f"serve  {name} at http://127.0.0.1:{flags['--port']}/v1, window {flags['--ctx']}, "
+          "the weights read into memory once; Ctrl-C stops it", flush=True)  # fmt: skip
+    cmd = [py, "-m", "llama_cpp.server", "--model", str(weights), "--model_alias", name,
+           "--host", "127.0.0.1", "--port", flags["--port"], "--n_ctx", flags["--ctx"],
+           "--use_mmap", "false",
+           *(["--n_threads", flags["--threads"]] if flags["--threads"] else [])]  # fmt: skip
+    for again in range(RESTARTS + 1):
+        try:
+            code = subprocess.run(cmd, check=False).returncode
+        except KeyboardInterrupt:
+            return ALIVE
+        if code >= 0 or again == RESTARTS:  # it ended itself, or the restarts ran out
+            break
+        print(f"serve  the server was killed (signal {-code}; out of memory, most likely); "
+              f"starting it again, {again + 1} of {RESTARTS}", flush=True)  # fmt: skip
+    if code < 0:
+        print(f"serve  killed {RESTARTS + 1} times; not started again", flush=True)
+    return code if code >= 0 else 128 - code
+
+
+#: how many times serve starts again a server the machine killed
+RESTARTS = 3
+#: what a server holds beside the weights and the window's cache: Python,
+#: llama.cpp's buffers (the 7B coder at 8192: 6.6 GiB held, 4.8 of it the two)
+SERVING = 2 * 1024**3
+_GGUF = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?",
+         10: "<Q", 11: "<q", 12: "<d"}  # fmt: skip
+
+
+def gguf_meta(path: Path) -> dict | None:
+    """A GGUF file's key-value header (arrays skipped), or None when the
+    file isn't GGUF or is cut short."""
+    import struct
+
+    out: dict = {}
+    try:
+        with open(path, "rb") as f:
+
+            def take(fmt):
+                n = struct.calcsize(fmt)
+                b = f.read(n)
+                if len(b) != n:
+                    raise ValueError("cut short")
+                return struct.unpack(fmt, b)
+
+            def text():
+                (n,) = take("<Q")
+                return f.read(n).decode("utf-8", "replace")
+
+            def value(t):
+                if t == 8:
+                    return text()
+                if t == 9:
+                    item, n = take("<IQ")
+                    if item in _GGUF:
+                        f.seek(struct.calcsize(_GGUF[item]) * n, 1)
+                    else:
+                        for _ in range(n):
+                            value(item)
+                    return None
+                if t not in _GGUF:
+                    raise ValueError(f"type {t}")
+                return take(_GGUF[t])[0]
+
+            if f.read(4) != b"GGUF":
+                return None
+            take("<I")
+            _, pairs = take("<QQ")
+            for _ in range(pairs):
+                key = text()
+                (t,) = take("<I")
+                out[key] = value(t)
+    except (OSError, ValueError, struct.error):
+        return None
+    return out
+
+
+def serving_bytes(weights: Path, meta: dict, ctx: int) -> int:
+    """About what a server holds for WEIGHTS at window CTX: the weights,
+    the window's cache (keys and values, 16-bit, every layer) and SERVING."""
+    a = meta.get("general.architecture", "")
+    layers, heads = meta.get(f"{a}.block_count"), meta.get(f"{a}.attention.head_count")
+    kv, width = (
+        meta.get(f"{a}.attention.head_count_kv", heads),
+        meta.get(f"{a}.embedding_length"),
+    )
+    head = meta.get(f"{a}.attention.key_length") or (
+        width // heads if width and heads else 0
+    )
+    cache = 2 * layers * ctx * kv * head * 2 if layers and kv and head else 0
+    return weights.stat().st_size + cache + SERVING
+
+
+def memory_free() -> int | None:
+    """The bytes this machine has free for a new program (MemAvailable), or
+    None where it can't be read."""
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def main(argv: list[str]) -> int:
     if argv == ["check"]:
         return willow_pin.main(["check"])
@@ -1012,6 +1174,8 @@ def main(argv: list[str]) -> int:
         return first(argv[1:])
     if argv[:1] == ["start"]:
         return start(argv[1:])
+    if argv[:1] == ["serve"]:
+        return serve(argv[1:])
     if argv[:1] == ["ask"]:
         return ask(argv[1:])
     if argv[:1] == ["suggest"]:
