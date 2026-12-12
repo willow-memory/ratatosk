@@ -1,0 +1,8 @@
+part 1/2: 6 plants, 2011s last time for 6 of them
+base64-1      if not to if    NOT fixed           by not located   0 model calls      1s
+calendar-1    or to and       fixed     as it was by model         3 model calls     55s
+getopt-1      0 to None       fixed     as it was by model         3 model calls    113s
+getopt-2      1 to 0          fixed     otherwise by model         9 model calls    721s
+graphlib-3    and to or       fixed     as it was by model         6 model calls    197s
+quopri-2      0 to - 1        fixed     as it was by model         12 model calls    940s
+5 of 6 fixed, 4 as they were; 33 model calls

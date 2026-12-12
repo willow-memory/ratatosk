@@ -1,0 +1,52 @@
+[
+ {
+  "id": "getopt-3",
+  "fix": "None to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 495.5
+ },
+ {
+  "id": "graphlib-2",
+  "fix": "True to None",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 395.0
+ },
+ {
+  "id": "netrc-3",
+  "fix": "0 to 1",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "starter shape",
+  "model_calls": 3,
+  "seconds": 77.5
+ },
+ {
+  "id": "quopri-2",
+  "fix": "0 to - 1",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 12,
+  "seconds": 1141.2
+ },
+ {
+  "id": "sched-1",
+  "fix": "None to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "starter shape",
+  "model_calls": 0,
+  "seconds": 605.3
+ }
+]
