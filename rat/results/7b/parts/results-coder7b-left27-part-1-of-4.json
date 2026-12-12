@@ -1,0 +1,72 @@
+[
+ {
+  "id": "base64-1",
+  "fix": "if not to if",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "not located",
+  "model_calls": 0,
+  "seconds": 1.1
+ },
+ {
+  "id": "base64-2",
+  "fix": "True to None",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "starter shape",
+  "model_calls": 3,
+  "seconds": 230.9
+ },
+ {
+  "id": "base64-3",
+  "fix": "- 1 to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 707.5
+ },
+ {
+  "id": "calendar-1",
+  "fix": "or to and",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "starter shape",
+  "model_calls": 0,
+  "seconds": 34.4
+ },
+ {
+  "id": "quopri-1",
+  "fix": "2 to 1",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 6,
+  "seconds": 818.0
+ },
+ {
+  "id": "quopri-3",
+  "fix": "0 to 1",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 0,
+  "seconds": 120.3
+ },
+ {
+  "id": "sched-3",
+  "fix": "- to +",
+  "starter": false,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 298.8
+ }
+]

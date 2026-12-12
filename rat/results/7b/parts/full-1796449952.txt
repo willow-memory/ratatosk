@@ -1,0 +1,7 @@
+part 1/1: 5 plants, 1844s last time for 5 of them
+getopt-3      None to 0       fixed     otherwise by model         3 model calls    495s
+graphlib-2    True to None    fixed     as it was by model         3 model calls    395s
+netrc-3       0 to 1          fixed     as it was by starter shape 3 model calls     77s
+quopri-2      0 to - 1        fixed     as it was by model         12 model calls   1141s
+sched-1       None to 0       fixed     otherwise by starter shape 0 model calls    605s
+5 of 5 fixed, 3 as they were; 21 model calls

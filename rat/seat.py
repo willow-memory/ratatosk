@@ -1,0 +1,1105 @@
+"""seat.py: `rat code`, a model on this machine changing code in your
+repository one action at a time, every change waiting on your yes.
+Python 3.9+.
+
+    python runtime.py code --box BOX --url URL --model NAME [--to REPO] [--steps N]
+                           [--python PY] [--plan yes [--plan-url URL] [--plan-model NAME]]
+                           [--mend no] [--hand no]
+
+The box is one `start --mirror REPO` made: it reads a mirror of the
+repository kept beside it, brought current at each task (each file rat
+writes at once, and after a command, the whole of it), so the
+repository, which rat writes, is never its pile. The repository is REPO
+(`--to`), or the folder you are in. It reads tasks, one a line; an
+empty line, or the end of input, ends it.
+
+What the pile does, so the model doesn't have to:
+
+- **The kernel looks first.** Before the model's first step, the task's
+  words are bitten from the box (Willow's indexed-bite), and the places that
+  hold them are its first thing read. `Search` is the same bite, any time.
+- **A reply is one action, by grammar.** The model's reply is asked for in
+  one JSON shape of seven (Search, Read, Glob, Edit, Write, Bash, Done), so
+  the server's grammar holds a small model to a well-formed call.
+- **Willow's hooks, around every call**, as Claude Code calls them (JSON on
+  standard input; exit 2 blocks, with its reason, which the model is told):
+  hook-guard (never the key, never a write into the box), hook-leaks (no
+  key or password written or run), hook-read-first (no edit to a file not
+  read as it now is), hook-errors (the third same failure is named, not
+  retried), hook-impact (before an edit, every place that names the file);
+  and after each edit, hook-checks: the file compiled and the tests that
+  reach it run (under PY, rat's own Python by default), what failed handed
+  back.
+  A hook that fails any other way blocks the call, and so does one whose
+  file isn't as pinned: rat's Willow pin, checked again before each hook,
+  and the hook's own pin, by the person's seal (hook-pin; pin-hooks
+  proposes them, unsealed ones run and are said once).
+- **What the task keeps is refused.** A file the task says not to change
+  ("Don't change test/test_x.py", "leave X alone") can't be edited or
+  written in it: the model is told, and so are you.
+- **Code mends before the model is told.** When an edit leaves tests
+  failing, `fix`'s steps that need no model run first on the function the
+  failure lands in: the book, code's own fix, the shapes, every one-token
+  and one-statement change, each tested. One that passes waits on your `y`,
+  and the model is told what code changed; only when none passes is the
+  failure handed back. Only after an edit of three lines or fewer: a
+  near miss is what one token mends, and a function written whole isn't
+  (`--mend no`, never).
+- **A stuck model hands the tests to `fix`.** When the model is stopped
+  for a loop, runs out of steps, or says it's done with tests still
+  failing, the failing tests go to `fix` as `rat fix` takes them: the
+  function they land in, the model asked a short question of its lines
+  (RUNS runs), every fix tested, trimmed, and shown for your `y`. The
+  model's chat isn't sent: it is what went wrong (`--hand no`, or
+  `--mend no`, never).
+- **What the model is shown** goes through Willow's privacy first: personal
+  numbers and keys in a file or a command's output are withheld.
+- **A file read again unchanged** isn't shown again: the model is told it
+  has those lines, and to edit or be done.
+- **A loop is turned before it is ended.** A file asked for again
+  unchanged, or the same reply twice running, and the next reply's grammar
+  leaves that tool out, said. The same reply three times running, or the
+  same action a fourth time in a task, ends the task, said. So does a
+  file put back a second time as an earlier edit left it, failing (a
+  model flipping a line between two tries); the first time is said.
+
+With `--plan yes`, before any change the task's places are found by code,
+as the Forge finds them (each function, class and constant its words name,
+and the words that could name several), and a model writes the plan,
+free-form, which waits on your `y` like a change; what you allowed is sent
+with the task. It is the editing model unless `--plan-url` and
+`--plan-model` name another: a coder writes code, not plans.
+
+Edit, Write and Bash show you the change or the command and wait for your
+`y`; anything else is no, and the model is told. Search, Read and Glob only
+read, inside the repository. Every path is the repository's.
+"""
+
+from __future__ import annotations
+
+import ast
+import difflib
+import hashlib
+import json
+import re
+import sys
+import textwrap
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+import tools
+
+TOOLS = ("Search", "Read", "Glob", "Edit", "Write", "Bash", "Done")
+#: what each action takes, beside its "why"
+ARGS = {
+    "Search": {"words": {"type": "string"}},
+    "Read": {"path": {"type": "string"}, "from": {"type": "integer"}},
+    "Glob": {"pattern": {"type": "string"}},
+    "Edit": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}},
+    "Write": {"path": {"type": "string"}, "content": {"type": "string"}},
+    "Bash": {"command": {"type": "string"}},
+    "Done": {"say": {"type": "string"}},
+}  # fmt: skip
+OPTIONAL = {"Read": {"from"}}
+#: each hook run before a call, and its arguments beyond `run`
+HOOKS = ("hook-guard", "hook-leaks", "hook-read-first", "hook-errors", "hook-impact")
+ALL_HOOKS = (*HOOKS, "hook-checks")
+HOOK_PIN = "adapters/stdlib/hook-pin/hook_pin.py"
+#: an edit of at most this many lines is mended by code when it fails
+SMALL = 3
+#: the times a model may put a file back as an edit left it failing; this many ends the task
+FLIPS = 2
+#: the model's runs at each task when a stuck sitting hands its tests to fix
+RUNS = 3
+
+
+def hook_file(name: str) -> str:
+    return f"adapters/stdlib/{name}/{name.replace('-', '_')}.py"
+
+
+def hook_command(root: Path, name: str) -> str:
+    """What a hook's pin holds as its command: Python on its file. rat
+    gives it the box, the repository and the call."""
+    return f"python {root / hook_file(name)}"
+
+
+#: the steps kept whole in what the model is sent; older ones, a line each
+KEPT = 6
+#: the most passages the first look hands the model
+FIRST = 8
+#: a file a failure's trail runs through, as pytest's short traceback names it
+TRAIL = re.compile(r"^([\w./-]+\.py):\d+: in ", re.M)
+#: a word of the task that may name a file
+NAMED = re.compile(r"[\w./-]+\.\w+")
+#: the most files the first look tests, and shows from a trail
+SHOWN = 3
+HOOK_CHECKS = "adapters/stdlib/hook-checks/hook_checks.py"
+#: the longest reply asked for
+MOST = 2048
+#: how long a seat waits for a server that stopped answering (serve restarts
+#: one the machine killed; the 7B takes about a minute to load)
+BACK = 300
+
+RULE = """You change code in a repository, one action at a time. Reply with one JSON action.
+
+Search {words}: the places in the repository that hold these words, by file and line.
+Read {path, from}: a file with its line numbers; from is the first line (1 if left out).
+Glob {pattern}: the files whose names match, like src/**/*.py.
+Edit {path, old, new}: replace old with new. old must occur once, copied exactly from Read.
+Write {path, content}: a new file, whole.
+Bash {command}: run one program with its arguments, in the repository. No shell: no pipes, no &&.
+Done {say}: the task is done, or can't be; say what you did in a sentence or two.
+
+Read a file before you Edit it, and again after an edit before the next one.
+After each edit the file is compiled and the tests that reach it are run for you;
+what failed comes back. Don't run them yourself. When they pass and the task is done, Done.
+A failing test says what is right: change the code it tests, never the test,
+unless the task asks for that.
+Edit, Write and Bash wait for the person's yes; when they say no, don't ask again.
+"why" says in a few words why this is the next step. Paths are relative to the repository."""
+
+
+PLAN = """Before any change is made, write the plan for the task: a short numbered list,
+each step the file and the function or name it changes, and what changes there, in a
+sentence. Use the places found. Where a word reaches several places, say which one
+you mean and why. Don't write code. Write the plan and nothing else."""
+
+#: words that reach a place in the code only when the task says them with
+#: more (the Forge's NOT_BY_NAME, for code): ordinary words of a task
+ORDINARY = frozenset(
+    """a all an and any as at be by call change check code do done each
+file find fix for from get if in is it keep line list main make model name new not of on
+one or read run say says set test tests the to use when with write""".split()
+)
+
+
+def rows_of(repo: Path) -> list[tuple[tuple[str, ...], str, str]]:
+    """The repository's places as the Forge's rows: (spellings, where,
+    reason) for each function, class and module-level CONSTANT of its own
+    code, its tests aside; a snake_case name is said with spaces too."""
+    out = []
+    for p in sorted(repo.rglob("*.py")):
+        rel = p.relative_to(repo)
+        if SKIP & set(rel.parts) or is_test(rel):
+            continue
+        try:
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        for n in ast.walk(tree):
+            names = []
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names = [n.name]
+                why = (ast.get_docstring(n) or "").split("\n")[0][:80]
+            elif isinstance(n, ast.Assign) and n in tree.body:
+                names = [
+                    t.id
+                    for t in n.targets
+                    if isinstance(t, ast.Name) and t.id.isupper()
+                ]
+                why = "a constant"
+            for name in names:
+                bare = name.strip("_").lower()
+                said = tuple(dict.fromkeys([bare, bare.replace("_", " ")]))
+                out.append((said, f"{rel.as_posix()}:{n.lineno} {name}", why))
+    return out
+
+
+def placed(task: str, rows) -> tuple[dict, dict]:
+    """(steps, forks) as the Forge plans: a word of the task that reaches one
+    place is a step, one that reaches several a fork; an ORDINARY word alone
+    reaches none."""
+    by: dict = {}
+    for said, where, _ in rows:
+        for w in said:
+            if w in ORDINARY or len(w) < 3:
+                continue
+            if re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", task, re.I):
+                by.setdefault(w, [])
+                if where not in by[w]:
+                    by[w].append(where)
+                break
+    # a longer spelling that hits says it better than its parts
+    for w in list(by):
+        if any(w != o and w in o for o in by):
+            del by[w]
+    return ({w: v[0] for w, v in by.items() if len(v) == 1},
+            {w: v for w, v in by.items() if len(v) > 1})  # fmt: skip
+
+
+def shape(only: tuple = TOOLS) -> dict:
+    """The one action a reply is, as JSON schema: anyOf the seven, or of
+    those in `only`."""
+    out = []
+    for t in only:
+        props = {
+            "why": {"type": "string"},
+            "tool": {"type": "string", "enum": [t]},
+            **ARGS[t],
+        }
+        need = [k for k in props if k not in OPTIONAL.get(t, ())]
+        out.append({"type": "object", "properties": props, "required": need,
+                    "additionalProperties": False})  # fmt: skip
+    return {"anyOf": out}
+
+
+def formats(only: tuple = TOOLS) -> list[dict]:
+    """response_format in the order tried (openai-compatible's): OpenAI's
+    json_schema, then llama.cpp's own form."""
+    return [
+        {"type": "json_schema", "json_schema": {"name": "action", "strict": True, "schema": shape(only)}},
+        {"type": "json_object", "schema": shape(only)},
+    ]  # fmt: skip
+
+
+def post(url: str, model: str, chat: list[dict], fmt: dict) -> str:
+    body = {"model": model, "messages": chat, "temperature": 0, "seed": 0,
+            "max_tokens": MOST, **({"response_format": fmt} if fmt else {})}  # fmt: skip
+    req = urllib.request.Request(
+        url.rstrip("/") + "/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=900) as r:
+        doc = json.loads(r.read().decode("utf-8"))
+    return doc["choices"][0]["message"]["content"] or ""
+
+
+def came_back(url: str, wait: float, every: float = 2.0) -> bool:
+    """Whether the server at URL lists its models again within WAIT seconds."""
+    import time
+
+    end = time.monotonic() + wait
+    while True:
+        try:
+            with urllib.request.urlopen(url.rstrip("/") + "/models", timeout=5):
+                return True
+        except (OSError, ValueError):
+            pass
+        if time.monotonic() >= end:
+            return False
+        time.sleep(every)
+
+
+def action_of(reply: str) -> dict | None:
+    """The action a reply is, or None when it is none of the seven whole."""
+    try:
+        act = json.loads(reply)
+    except ValueError:
+        return None
+    if not isinstance(act, dict) or act.get("tool") not in TOOLS:
+        return None
+    t = act["tool"]
+    for k, kind in ARGS[t].items():
+        want = int if kind["type"] == "integer" else str
+        if k not in act:
+            if k not in OPTIONAL.get(t, ()):
+                return None
+        elif not isinstance(act[k], want) or isinstance(act[k], bool):
+            return None
+    return act
+
+
+def line_of(act: dict) -> str:
+    """The action in a few words: what the person sees, and older steps are."""
+    t = act["tool"]
+    what = {"Search": "words", "Read": "path", "Glob": "pattern", "Edit": "path",
+            "Write": "path", "Bash": "command", "Done": "say"}[t]  # fmt: skip
+    return f"{t.lower():<7}{' '.join(str(act[what]).split())[:100]}"
+
+
+class Seat:
+    """One sitting: the repository, its box, the pinned Willow, the model,
+    and where the person's answers come from (`answer`, input by default)."""
+
+    def __init__(self, repo, box, root, url, model, steps=25, answer=input, say=print,
+                 python="", plan=False, mends=True, hands=True):  # fmt: skip
+        import runtime
+
+        self.rt, self.repo, self.box, self.root = runtime, Path(repo).resolve(), Path(box).resolve(), root  # fmt: skip
+        self.url, self.model, self.steps = url, model, steps
+        self.answer, self.say = answer, say
+        self.session = uuid.uuid4().hex
+        self.python = python  # the Python the repository's tests run under
+        # a plan written and allowed before any change: (url, model) of the
+        # model that writes it, which may be another than the one that edits
+        self.plan = (url, model) if plan is True else plan or None
+        self.the_plan = ""
+        self.privacy = runtime.load(root, runtime.PRIVACY, "willow_privacy")
+        self.withheld: dict = {}
+        self.fmt = 0  # which of formats() this server takes
+        self.first, self.step, self.seen_reads = "", 0, {}
+        self.failed = False  # whether the last checks after an edit failed
+        self.went: dict = {}  # each file as an edit left it failing, the step it did, a task
+        self.flips = 0  # the edits that put a file back as one before left it failing
+        self.keep: set = set()  # the files a task says not to change, refused
+        self.tried_before: dict = {}  # fix's tries that failed, by what the repository was
+        self.mend = False  # whether code mended what the last edit left failing
+        self.mends = mends  # whether code tries to mend a small edit's failure
+        self.hands = hands and mends  # whether a stuck model hands its tests to fix
+        self.reread = False  # the last Read was of lines the model already has
+        self.stats: dict = {}  # each pinned file's (size, mtime, inode) and if it held
+        self.pins: dict | None = None  # the hooks' pins you sealed, read once
+
+    # ── what the model is shown ──────────────────────────────────────────
+
+    def shown(self, text: str) -> str:
+        return self.privacy.scrub(text, self.withheld)
+
+    def places(self, words: str) -> str:
+        doc = self.rt.read(self.box, words)
+        if doc["state"] == "refused":
+            return tools.problem(
+                "The search was refused: " + (doc["why"] or doc["said"]).strip()
+            )
+        served = [s for s in doc.get("served", []) if not s.get("echo")]
+        if not served:
+            return (
+                "Nothing in the repository holds those words. Try other words, or Glob."
+            )
+        return "\n\n".join(
+            f"{s['where']}\n{tools.clip(s['text'], 600)}" for s in served[:FIRST]
+        )
+
+    def look(self, task: str) -> str:
+        """What the model reads before its first step, all found by code:
+        where the kernel finds the task's words; what the tests say now of
+        each file the task names; and each file of code their failure runs
+        through, as it is now, which counts as read."""
+        first = self.shown(self.places(task))
+        n = 0 if first.startswith("Nothing") else len(first.split("\n\n"))
+        self.say(
+            f"  {'look':<7}{n or 'no'} place{'' if n == 1 else 's'} hold its words"
+        )
+        parts = [f"Where the repository holds its words:\n\n{first}"]
+        named = []
+        for w in NAMED.findall(task):
+            p = tools.inside(self.repo, w.strip(".,:;'\""))
+            if p is not None and p.is_file() and p not in named:
+                named.append(p)
+        trail: list[str] = []
+        py = ["--python", self.python] if self.python else []
+        for p in named[:SHOWN]:
+            rel = p.relative_to(self.repo).as_posix()
+            got = self.rt.willow(
+                HOOK_CHECKS, "check", "--repo", self.repo, *py, rel, root=self.root
+            )
+            said = self.shown(got.stdout.strip())
+            if not said:
+                continue
+            self.say(f"  tests  {said.splitlines()[0][:140]}")
+            parts.append(f"What the tests say of {rel} now:\n{said}")
+            trail += TRAIL.findall(said)
+        shown = []
+        for rel in dict.fromkeys(trail):
+            p = tools.inside(self.repo, rel)
+            if (
+                p is None
+                or not p.is_file()
+                or is_test(p.relative_to(self.repo))
+                or p in named
+                or len(shown) == SHOWN
+            ):
+                continue
+            blocked, _ = self.before("Read", {"file_path": str(p)})
+            if blocked:
+                continue
+            self.seen_reads[(str(p), 1)] = (p.read_bytes(), 0)
+            shown.append(rel)
+            self.say(f"  {'shown':<7}{rel}, which the failure runs through")
+            parts.append(f"{rel}, which the failure runs through, as it is now:\n"
+                         + self.shown(tools.read(self.repo, rel)))  # fmt: skip
+        # what the trail's files import: a wrong value from below leaves no
+        # trail, but its own tests may already say so
+        done = set(named) | {tools.inside(self.repo, r) for r in shown}
+        for rel in shown:
+            for m in imported(self.repo, self.repo / rel):
+                if m in done or len(done) > 3 * SHOWN:
+                    continue
+                done.add(m)
+                mrel = m.relative_to(self.repo).as_posix()
+                got = self.rt.willow(
+                    HOOK_CHECKS, "check", "--repo", self.repo, *py, mrel, root=self.root
+                )
+                said = self.shown(got.stdout.strip())
+                if got.returncode == 42 and said:
+                    self.say(f"  tests  {said.splitlines()[0][:140]}")
+                    parts.append(
+                        f"What the tests say of {mrel}, which {rel} imports:\n{said}"
+                    )
+        return "\n\n".join(parts)
+
+    # ── the hooks ────────────────────────────────────────────────────────
+
+    def drifted(self) -> list[str]:
+        """Each way the pinned Willow differs from its pin now: checked
+        before every hook, since a file can change while rat sits (rat
+        working on Willow itself). A file is hashed again only when its size
+        or time changed; a new .py beside a hook would be imported."""
+        import willow_pin
+
+        want = willow_pin.load()["files"]
+        out = []
+        for rel, h in sorted(want.items()):
+            p = self.root / rel
+            try:
+                st = p.stat()
+            except OSError:
+                out.append(f"missing: {rel}")
+                continue
+            key = (st.st_size, st.st_mtime_ns, st.st_ino)
+            if self.stats.get(rel, (None,))[0] != key:
+                self.stats[rel] = (key, willow_pin.sha(p) == h)
+            if not self.stats[rel][1]:
+                out.append(f"differs: {rel}")
+        out += [f"not pinned: {rel}" for rel in willow_pin.files(self.root)
+                if rel not in want and rel.endswith(".py")]  # fmt: skip
+        return out
+
+    def sealed_pins(self) -> dict:
+        """The hooks' pins you sealed (hook-pin's), read once a sitting; and
+        said once, the hooks you haven't sealed."""
+        if self.pins is not None:
+            return self.pins
+        hp = self.rt.load(self.root, HOOK_PIN, "willow_hook_pin")
+        rows, breaks = hp.kernel.read(self.box / "record.jsonl")
+        self.pins, waiting = hp.pins(self.box, rows) if not breaks else ({}, set())
+        loose = [h for h in ALL_HOOKS
+                 if str((self.root / hook_file(h)).resolve()) not in self.pins]  # fmt: skip
+        if loose:
+            self.say(f"  hooks  not sealed by you: {', '.join(loose)}; `python runtime.py "
+                     f"pin-hooks --box {self.box}` proposes them for your seal")  # fmt: skip
+        return self.pins
+
+    def unpinned(self, name: str) -> str | None:
+        """Why hook NAME doesn't run as it is: rat's Willow changed under it,
+        or it changed since you sealed it."""
+        off = self.drifted()
+        if off:
+            return (f"rat's Willow isn't the one pinned ({'; '.join(off[:3])}), so none "
+                    "of its hooks runs")  # fmt: skip
+        f = (self.root / hook_file(name)).resolve()
+        pin = self.sealed_pins().get(str(f))
+        if pin and pin["sha256"] != self.rt.load(
+            self.root, HOOK_PIN, "willow_hook_pin"
+        ).sha(f):
+            return (f"{name} changed since you sealed it at row {pin['n']}; "
+                    "pin-hooks proposes it again for your seal")  # fmt: skip
+        return None
+
+    def hook(self, name: str, event: str, call: dict) -> tuple[int, str, str]:
+        why = self.unpinned(name)
+        if why:
+            return 2, "", why
+        checks = [
+            "--repo",
+            self.repo,
+            *(["--python", self.python] if self.python else []),
+        ]
+        args = {"hook-guard": ["--box", self.box, "--also", self.rt.beside_path(self.box)],
+                "hook-leaks": [], "hook-checks": checks}.get(name, ["--box", self.box])  # fmt: skip
+        script = f"adapters/stdlib/{name}/{name.replace('-', '_')}.py"
+        doc = {
+            "session_id": self.session,
+            "hook_event_name": event,
+            "cwd": str(self.repo),
+            **call,
+        }
+        # hook-checks runs the tests: they, and it, are held to tools.MEMORY
+        held = tools.held() if name == "hook-checks" else {}
+        got = self.rt.willow(
+            script, "run", *args, root=self.root, input=json.dumps(doc), **held
+        )
+        return got.returncode, got.stdout, got.stderr
+
+    def before(self, name: str, given: dict) -> tuple[str | None, list[str]]:
+        """(why it is blocked, or None; what the hooks say beside it). A block
+        is said to the person too."""
+        blocked, notes = self.held(name, given)
+        if blocked:
+            self.say(f"  blocked {blocked.splitlines()[0][:140]}")
+        return blocked, notes
+
+    def held(self, name: str, given: dict) -> tuple[str | None, list[str]]:
+        notes = []
+        for h in HOOKS:
+            code, out, err = self.hook(
+                h, "PreToolUse", {"tool_name": name, "tool_input": given}
+            )
+            if code == 2:
+                return f"{h} blocked it: {err.strip() or 'no reason given'}", notes
+            if code != 0:
+                return f"{h} failed (exit {code}), so it wasn't run", notes
+            try:
+                said = json.loads(out) if out.strip() else {}
+            except ValueError:
+                said = {}
+            o = said.get("hookSpecificOutput", {}) if isinstance(said, dict) else {}
+            if isinstance(o, dict) and o.get("permissionDecision") == "deny":
+                return (
+                    f"{h} blocked it: {o.get('permissionDecisionReason', '')}".strip(),
+                    notes,
+                )
+            if isinstance(o, dict) and isinstance(o.get("additionalContext"), str):
+                notes.append(o["additionalContext"])
+        return None, notes
+
+    def checked(self, name: str, p: Path) -> str:
+        """hook-checks after an edit: the file compiled and the tests that
+        reach it run, what failed handed back; said to the person in a line."""
+        code, out, err = self.hook("hook-checks", "PostToolUse",
+                                   {"tool_name": name, "tool_input": {"file_path": str(p)}})  # fmt: skip
+        try:
+            doc = json.loads(out) if out.strip() else {}
+        except ValueError:
+            doc = {}
+        o = doc.get("hookSpecificOutput", {}) if isinstance(doc, dict) else {}
+        words = o.get("additionalContext", "") if isinstance(o, dict) else ""
+        self.failed = (
+            code == 0 and isinstance(doc, dict) and doc.get("decision") == "block"
+        )
+        if code != 0:
+            words = f"hook-checks couldn't check it: {err.strip()}"
+        if words:
+            first = words.splitlines()[0]
+            self.say(f"  checks {first}")
+        if words and code == 0 and doc.get("decision") != "block":
+            words += " Its checks pass: if that was the task, say Done."
+        return words
+
+    def mended(self, words: str, before: str = "", after: str = "") -> str:
+        """When an edit leaves tests failing, fix's steps that need no model
+        come first, on the function the failure lands in: the book, code's
+        own fix, the shapes most people make, then every one-token and
+        one-statement change, each tested. One that passes waits on your
+        `y` like any change, and the model is told what code changed; only
+        when none passes is the failure handed back as it was. Only after a
+        small edit (SMALL lines or fewer changed, BEFORE to AFTER): a near
+        miss is what one token mends, and a function written whole isn't."""
+        self.mend = False
+        if (
+            not (words and self.failed and self.mends)
+            or lines_changed(before, after) > SMALL
+        ):
+            return words
+        import fix  # fix imports this module
+
+        ts = fix.targets(self.repo, words)
+        if not ts:
+            return words
+        t = ts[0]
+        self.say(f"  mend   code's own fixes first, on {t.name} in {t.rel}")
+        before = t.p.read_text(encoding="utf-8")
+        if not fix.Fix(self, 0, test_files(self.repo), False, []).one(t):
+            return words
+        after = t.p.read_text(encoding="utf-8")
+        self.rt.mirror_one(self.box, self.repo, t.p)
+        self.seen_reads = {k: v for k, v in self.seen_reads.items() if k[0] != str(t.p)}
+        again = self.checked("Edit", t.p)
+        self.mend = True
+        return (f"Your edit left tests failing, and code fixed {t.name} in {t.rel} "
+                f"without you; the person allowed it:\n{diff(t.rel, before, after)}\n"
+                + self.now(t.p, t.rel) + ("\n" + again if again else ""))  # fmt: skip
+
+    def back(self, p: Path, path: str) -> str:
+        """A model that flips a line back and forth puts the file back as an
+        edit before left it, with the same tests failing: the same action
+        twice it isn't, as each flip is another. The first is said; the
+        second ends the task (FLIPS), and fix takes the tests."""
+        if not self.failed or not p.is_file():
+            return ""
+        key = (str(p), hashlib.sha256(p.read_bytes()).hexdigest())
+        if key not in self.went:
+            self.went[key] = self.step
+            return ""
+        self.flips += 1
+        self.say(
+            f"  back   {path} is as the edit at step {self.went[key] + 1} left it, failing"
+        )
+        return (f"{path} is now as your edit at step {self.went[key] + 1} left it, and tests "
+                "failed then too: this undoes your last change. Don't go back to either; "
+                "change something else, or Done.")  # fmt: skip
+
+    def now(self, p: Path, path: str) -> str:
+        """The file as an edit left it, which counts as read (the hooks see a
+        Read), so the next edit needs no step to read it again."""
+        blocked, _ = self.held("Read", {"file_path": str(p)})
+        if blocked:
+            return "Read it again before another edit."
+        self.seen_reads[(str(p), 1)] = (p.read_bytes(), self.step)
+        return "It is now:\n" + self.shown(tools.read(self.repo, path))
+
+    def missed(self, p: Path, path: str, old: str) -> str:
+        """An edit whose old isn't in the file: where that text is instead
+        (a small model copies a test's line as the code's), and the file as
+        it is, which counts as read, so the next step is an edit, not a Read;
+        a short file, Write whole."""
+        out = [f"old was not found in {path}."]
+        where = holding(self.repo, old, p)
+        if where:
+            out.append(f"That text is in {', '.join(where)}, not {path}: old must "
+                       f"be text of {path}, the file you are changing.")  # fmt: skip
+        out.append(self.now(p, path))
+        if len(p.read_text(encoding="utf-8").splitlines()) <= SHORT:
+            out.append(f"{path} is short: Write it whole, which needs no old.")
+        else:
+            out.append("Copy old from those lines exactly, spaces too.")
+        return "\n".join(out)
+
+    # ── the person's yes ─────────────────────────────────────────────────
+
+    def allowed(self, show: str) -> bool:
+        self.say(show)
+        try:
+            return self.answer("  allow? [y/N] ").strip().lower() == "y"
+        except EOFError:
+            return False
+
+    # ── one action ───────────────────────────────────────────────────────
+
+    def act(self, a: dict) -> str:
+        t, repo = a["tool"], self.repo
+        if t == "Search":
+            return self.places(a["words"])
+        if t == "Glob":
+            blocked, _ = self.before(
+                "Glob", {"pattern": a["pattern"], "path": str(repo)}
+            )
+            return blocked or tools.glob(repo, a["pattern"])
+        p = (
+            tools.inside(repo, a.get("path", ""))
+            if t in ("Read", "Edit", "Write")
+            else None
+        )
+        if t in ("Read", "Edit", "Write") and p is None:
+            return tools.problem(f"{a['path']!r} is not a file of this repository.",
+                                 "Give a path relative to the repository.")  # fmt: skip
+        if t in ("Edit", "Write") and p.relative_to(repo).as_posix() in self.keep:
+            rel = p.relative_to(repo).as_posix()
+            self.say(f"  refused {rel}: the task says not to change it")
+            return (f"Refused: the task says not to change {rel}, so it wasn't changed. "
+                    "Change the code it tests, or Done.")  # fmt: skip
+        if t == "Read":
+            start = a.get("from", 1)
+            now = p.read_bytes() if p.is_file() else None
+            last = self.seen_reads.get((str(p), start))
+            if (
+                now is not None
+                and last
+                and last[0] == now
+                and self.step - last[1] < KEPT
+            ):
+                self.reread = True
+                return (f"You read {a['path']} from line {start} a step or two ago, and it "
+                        "hasn't changed: its lines are above. Edit it now, or Done.")  # fmt: skip
+            blocked, _ = self.before("Read", {"file_path": str(p)})
+            if blocked:
+                return blocked
+            if now is not None:
+                self.seen_reads[(str(p), start)] = (now, self.step)
+            return tools.read(repo, a["path"], start)
+        if t == "Edit":
+            given = {
+                "file_path": str(p),
+                "old_string": a["old"],
+                "new_string": a["new"],
+            }
+            after, why = tools.edited(repo, a["path"], a["old"], a["new"])
+            if after is None and why.startswith("old was not found"):
+                return self.missed(p, a["path"], a["old"])
+            if after is None:
+                return why
+            blocked, notes = self.before("Edit", given)
+            if blocked:
+                return blocked
+            before = p.read_text(encoding="utf-8")
+            flag = "  (this changes a test)\n" if is_test(p.relative_to(repo)) else ""
+            if not self.allowed(flag + diff(a["path"], before, after)):
+                return "The person said no to this edit. Don't make it again; Done, or another way."
+            p.write_text(after, encoding="utf-8")
+            self.rt.mirror_one(self.box, self.repo, p)
+            said = self.mended(self.checked("Edit", p), before, after)
+            # a mended file is shown as it is after the mend, not before it
+            done = f"Edited {a['path']}." + (
+                "" if self.mend else " " + self.now(p, a["path"])
+            )
+            return "\n".join(
+                [done, *notes, *filter(None, [said, self.back(p, a["path"])])]
+            )
+        if t == "Write":
+            blocked, notes = self.before(
+                "Write", {"file_path": str(p), "content": a["content"]}
+            )
+            if blocked:
+                return blocked
+            before = p.read_text(encoding="utf-8") if p.is_file() else ""
+            flag = "  (this changes a test)\n" if is_test(p.relative_to(repo)) else ""
+            if not self.allowed(flag + diff(a["path"], before, a["content"])):
+                return "The person said no to this file. Don't write it again; Done, or another way."
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(a["content"], encoding="utf-8")
+            self.rt.mirror_one(self.box, self.repo, p)
+            said = self.mended(self.checked("Write", p), before, a["content"])
+            # a mended file is shown as it is after the mend, not before it
+            done = f"Wrote {a['path']}." + (
+                "" if self.mend else " " + self.now(p, a["path"])
+            )
+            return "\n".join(
+                [done, *notes, *filter(None, [said, self.back(p, a["path"])])]
+            )
+        if t == "Bash":
+            argv, why = tools.argv_of(a["command"])
+            if argv is None:
+                return why
+            blocked, _ = self.before("Bash", {"command": a["command"]})
+            if blocked:
+                return blocked
+            if not self.allowed(f"  $ {a['command']}"):
+                return "The person said no to this command. Don't run it again; Done, or another way."
+            code, out = tools.run(repo, argv)
+            self.rt.keep_mirror(self.box, self.repo)  # a command may change any file
+            self.hook("hook-errors", "PostToolUse",
+                      {"tool_name": "Bash", "tool_input": {"command": a["command"]}, "exit_code": code})  # fmt: skip
+            return f"exit {code}\n{out}"
+        return tools.problem(f"There is no {t}.")
+
+    # ── a task ───────────────────────────────────────────────────────────
+
+    def ask(self, chat: list[dict], only: tuple = TOOLS) -> str:
+        last = None
+        for i, fmt in enumerate(formats(only)[self.fmt :], self.fmt):
+            try:
+                try:
+                    reply = post(self.url, self.model, chat, fmt)
+                except urllib.error.HTTPError:
+                    raise
+                except (urllib.error.URLError, ConnectionError) as e:
+                    # a server that was killed (serve starts it again) is waited for, once
+                    self.say(f"  the server stopped answering ({e.__class__.__name__}); "
+                             f"waiting up to {BACK} seconds for it to come back")  # fmt: skip
+                    if not came_back(self.url, BACK):
+                        raise
+                    self.say(
+                        "  the server answers again; the same question asked again"
+                    )
+                    reply = post(self.url, self.model, chat, fmt)
+                self.fmt = i
+                return reply
+            except urllib.error.HTTPError as e:
+                said = e.read().decode("utf-8", "replace")
+                last = e
+                if "response_format" not in said:
+                    raise
+        raise last
+
+    def planned(self, task: str) -> str:
+        """The plan, before any change: the task's places found by code, as
+        the Forge finds them, then the model's plan, free-form; "" when you
+        said no to it."""
+        steps, forks = placed(task, rows_of(self.repo))
+        lines = [f"  {w}: {where}" for w, where in steps.items()]
+        lines += [f"  {w}: one of {', '.join(ws)}" for w, ws in forks.items()]
+        self.say(
+            f"  places {len(steps)} the task names, {len(forks)} that could be several"
+        )
+        found = ("Places the task's words name in the code:\n" + "\n".join(lines)
+                 if lines else "The task's words name no function or constant of the code.")  # fmt: skip
+        reply = post(*self.plan, [
+            {"role": "system", "content": PLAN},
+            {"role": "user", "content": f"{task}\n\n{found}\n\n{self.first}"}], None)  # fmt: skip
+        the_plan = self.shown(reply.strip())[:2000]
+        if not the_plan:
+            self.say("  the model wrote no plan; nothing was changed")
+            return ""
+        if not self.allowed("  plan\n" + textwrap.indent(the_plan, "    ")):
+            self.say("  not planned; nothing was changed")
+            return ""
+        return the_plan
+
+    def chat(self, task: str, steps: list[tuple[str, str, str]]) -> list[dict]:
+        """What the model is sent: the rule, the task with where the kernel
+        found its words (never as a step of the model's own, which a small
+        model copies), then its steps, the older a line each."""
+        opening = f"{task}\n\n{self.first}"
+        if self.the_plan:
+            opening += f"\n\nThe plan, which the person allowed:\n{self.the_plan}"
+        out = [
+            {"role": "system", "content": RULE},
+            {"role": "user", "content": opening},
+        ]
+        old, kept = steps[:-KEPT] if len(steps) > KEPT else [], steps[-KEPT:]
+        if old:
+            out.append({"role": "user", "content": "Done before, a line a step:\n"
+                        + "\n".join(f"{line} → {seen.splitlines()[0][:80] if seen else ''}"
+                                    for _, line, seen in old)})  # fmt: skip
+        for reply, _, seen in kept:
+            out += [{"role": "assistant", "content": reply},
+                    {"role": "user", "content": "Result:\n" + seen}]  # fmt: skip
+        return out
+
+    def task(self, task: str) -> int:
+        self.seen_reads: dict = {}
+        self.went, self.flips = {}, 0
+        self.keep = kept(task, self.repo)
+        moved = self.rt.keep_mirror(self.box, self.repo)  # once a task, not a search
+        if moved and any(moved):
+            self.say(
+                "  mirror {} new, {} changed, {} gone since the last task".format(
+                    *moved
+                )
+            )
+        self.first = self.look(task)
+        self.the_plan = ""
+        if self.plan:
+            try:
+                the_plan = self.planned(task)
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                self.say(
+                    f"  the planner didn't answer: {self.plan[0]} ({e.__class__.__name__})"
+                )
+                return 42
+            if not the_plan:
+                return 42
+            self.the_plan = the_plan
+        steps: list[tuple[str, str, str]] = []
+        asked: dict = {}
+        same, only = 0, TOOLS
+        for self.step in range(self.steps):
+            try:
+                reply = self.ask(self.chat(task, steps), only)
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                self.say(
+                    f"  the model didn't answer: {self.url} ({e.__class__.__name__})"
+                )
+                return 42
+            same = same + 1 if steps and steps[-1][0] == reply else 1
+            if same >= 3:
+                return self.handed("the model gave the same reply three times running")
+            act = action_of(reply)
+            if act is None:
+                seen = tools.problem("That reply wasn't one action.",
+                                     "Reply with one JSON action, as the rule says.")  # fmt: skip
+                steps.append((reply, "(not an action)", seen))
+                self.say("  (a reply that wasn't an action)")
+                continue
+            if act["tool"] == "Done":
+                self.say(f"  done   {act['say']}")
+                return self.handed("", quiet=True)
+            key = json.dumps(
+                {k: v for k, v in act.items() if k != "why"}, sort_keys=True
+            )
+            asked[key] = asked.get(key, 0) + 1
+            if asked[key] > 3:  # the hooks have had their word on the third
+                return self.handed("the model asked for the same action a fourth time")
+            self.say(f"  {line_of(act)}")
+            self.reread = False
+            seen = self.shown(self.act(act))
+            steps.append((reply, line_of(act), seen))
+            if self.flips >= FLIPS:
+                return self.handed(
+                    "the model put a file back as it was, failing, a second time"
+                )
+            # a loop starting: a file asked for again unchanged, or the same
+            # reply twice running; the next reply can't be that tool
+            only = TOOLS
+            if self.reread or same == 2:
+                only = tuple(x for x in TOOLS if x != act["tool"])
+                self.say(f"  next   not {act['tool']} again: one of {', '.join(only)}")
+        return self.handed(f"after {self.steps} steps")
+
+    def handed(self, why: str, quiet: bool = False) -> int:
+        """The model stopped (WHY), or said it was done (QUIET): the tests
+        that still fail go to fix, as `rat fix` takes them, the model asked
+        of the lines they land in, not of this chat. 0 when every test
+        passes after, as before when none failed; 42 when some still do."""
+        if why:
+            self.say(
+                f"  stopped {why}" if why.startswith("after") else f"  stopped: {why}"
+            )
+        tests = test_files(self.repo)
+        if not (self.hands and tests):
+            return 0 if quiet else 42
+        import fix  # fix imports this module
+
+        f = fix.Fix(self, RUNS, tests)
+        n, _ = f.failing()
+        if not n:
+            return 0
+        self.say(f"  hand   {n} test{'' if n == 1 else 's'} still fail; fix takes them, "
+                 "the model asked of the lines they land in")  # fmt: skip
+        code = f.go()
+        self.rt.keep_mirror(self.box, self.repo)
+        self.seen_reads = {}
+        return code
+
+    def sit(self) -> int:
+        self.say(f"rat code in {self.repo}, {self.model} at {self.url}.\n"
+                 "A task a line; an empty line ends it.")  # fmt: skip
+        code = 0
+        while True:
+            try:
+                line = self.answer("> ")
+            except EOFError:
+                break
+            if not line.strip():
+                break
+            code = self.task(line.strip())
+        if self.withheld:
+            self.say("withheld from the model by privacy: "
+                     + ", ".join(f"{n} {k}" for k, n in sorted(self.withheld.items())))  # fmt: skip
+        return code
+
+
+IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import\b|import\s+([\w.]+))", re.M)
+SKIP = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
+#: a file this short is better written whole than edited by a model that
+#: can't copy its text
+SHORT = 40
+
+
+def holding(repo: Path, text: str, but: Path, most: int = 3) -> list[str]:
+    """The repository's files, other than `but`, that hold `text`: at most
+    `most`, of the first 2,000 files under a megabyte."""
+    out, seen = [], 0
+    for q in sorted(repo.rglob("*")):
+        if seen >= 2000 or len(out) >= most:
+            break
+        rel = q.relative_to(repo)
+        if (
+            q == but
+            or not q.is_file()
+            or set(rel.parts) & SKIP
+            or rel.parts[0].startswith(".")
+        ):
+            continue
+        seen += 1
+        try:
+            if q.stat().st_size < 1_000_000 and text in q.read_text(encoding="utf-8"):
+                out.append(str(rel))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return out
+
+
+def imported(repo: Path, p: Path) -> list[Path]:
+    """The repository's own files that P's import lines name, by module name."""
+    try:
+        text = p.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    names = [
+        (a or b).split(".")[-1]
+        for a, b in IMPORT.findall(text)
+        if (a or b) and not (a or b).startswith(".")
+    ]
+    out = []
+    for name in dict.fromkeys(names):
+        for f in sorted(repo.rglob(f"{name}.py")) + sorted(
+            repo.rglob(f"{name}/__init__.py")
+        ):
+            rel = f.relative_to(repo)
+            if not SKIP & set(rel.parts) and not is_test(rel) and f != p:
+                out.append(f)
+                break
+    return out
+
+
+def lines_changed(before: str, after: str) -> int:
+    """How many lines an edit took out or put in, the larger."""
+    d = list(difflib.ndiff(before.splitlines(), after.splitlines()))
+    return max(sum(s.startswith("- ") for s in d), sum(s.startswith("+ ") for s in d))
+
+
+def test_files(repo: Path) -> list[str]:
+    """Every test file of the repository, as fix runs them by default."""
+    return [p.relative_to(repo).as_posix() for p in sorted(repo.rglob("*.py"))
+            if is_test(p.relative_to(repo)) and p.name != "conftest.py"
+            and not SKIP & set(p.relative_to(repo).parts)]  # fmt: skip
+
+
+#: "Don't change X", "do not edit X", "leave X alone": what a task keeps
+KEEP = re.compile(
+    r"\b(?:don'?t|do not|never|without)\s+(?:change|changing|edit|editing|touch|touching|modify|modifying)\s+"
+    r"((?:[\w./-]+(?:,\s*|\s+or\s+|\s+and\s+)?)+)"
+    r"|\bleave\s+([\w./-]+)\s+(?:alone|as it is|unchanged)",
+    re.I,
+)
+
+
+def kept(task: str, repo: Path) -> set[str]:
+    """The files of the repository a task says not to change, as paths
+    relative to it: only names that are files there count."""
+    out = set()
+    for m in KEEP.finditer(task):
+        for name in re.split(r",\s*|\s+or\s+|\s+and\s+", m.group(1) or m.group(2)):
+            name = name.strip().rstrip(".")
+            q = tools.inside(repo, name) if name else None
+            if q is not None and q.is_file():
+                out.add(q.relative_to(repo).as_posix())
+    return out
+
+
+def is_test(p: Path) -> bool:
+    """A test file, by its name or its folder: P is the repository's own path."""
+    return (p.name.startswith("test_") or p.stem.endswith("_test")
+            or "tests" in p.parts[:-1] or "test" in p.parts[:-1])  # fmt: skip
+
+
+def diff(path: str, before: str, after: str) -> str:
+    lines = difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
+                                 f"a/{path}", f"b/{path}")  # fmt: skip
+    return "".join(
+        "  " + s if s.endswith("\n") else "  " + s + "\n" for s in lines
+    ).rstrip("\n")
+
+
+def main(argv: list[str]) -> int:
+    import runtime
+
+    o = runtime.options(
+        argv, {"--box", "--url", "--model", "--to", "--steps", "--python", "--plan",
+               "--plan-url", "--plan-model", "--mend", "--hand"},
+    )  # fmt: skip
+    usage = ("code --box BOX --url URL --model NAME [--to REPO] [--steps N] [--python PY] "
+             "[--plan yes] [--plan-url URL] [--plan-model NAME] [--mend no] [--hand no]")  # fmt: skip
+    if (
+        o is None
+        or not {"--box", "--url", "--model"} <= set(o)
+        or o.get("--mend", "no") != "no"
+        or o.get("--hand", "no") != "no"
+    ):
+        return runtime.refuse(usage)
+    if not o.get("--steps", "25").isdigit() or int(o.get("--steps", "25")) < 1:
+        return runtime.refuse(usage)
+    box, repo = Path(o["--box"]).resolve(), Path(o.get("--to", ".")).resolve()
+    if not (box / "kernel.json").is_file():
+        return runtime.refuse(
+            f"{box} is not a box: start --box BOX --mirror REPO makes one"
+        )
+    if not repo.is_dir():
+        return runtime.refuse(f"{repo} is not a folder")
+    why = runtime.writable(box, repo)
+    if why:
+        return runtime.refuse(why)
+    if ("--plan-url" in o or "--plan-model" in o) and o.get("--plan") != "yes":
+        return runtime.refuse("--plan-url and --plan-model plan only with --plan yes")
+    plan = None
+    if o.get("--plan") == "yes":
+        plan = (o.get("--plan-url", o["--url"]), o.get("--plan-model", o["--model"]))
+    for url in {o["--url"], *(plan[:1] if plan else ())}:
+        if not runtime.on_this_machine(url):
+            return runtime.refuse(f"{url} is not on this machine; nothing was sent")
+    try:
+        root = runtime.pinned_root()
+    except ValueError as e:
+        print(
+            f"refused: the Willow pin doesn't hold, so nothing ran: {e}",
+            file=sys.stderr,
+        )
+        return runtime.PIN_FAILED
+    seat = Seat(repo, box, root, o["--url"], o["--model"], int(o.get("--steps", "25")),
+                python=o.get("--python", ""), plan=plan, mends="--mend" not in o,
+                hands="--hand" not in o)  # fmt: skip
+    return seat.sit()

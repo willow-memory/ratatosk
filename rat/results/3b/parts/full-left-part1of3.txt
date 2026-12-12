@@ -1,0 +1,6 @@
+part 1/3: 4 plants, 1471s last time for 4 of them
+getopt-1      0 to None       fixed     as it was by model         3 model calls    108s
+netrc-2       and to or       NOT fixed           by none          6 model calls    614s
+quopri-1      2 to 1          fixed     otherwise by model         6 model calls    412s
+sched-2       False to True   fixed     as it was by starter shape 3 model calls    576s
+3 of 4 fixed, 2 as they were; 18 model calls

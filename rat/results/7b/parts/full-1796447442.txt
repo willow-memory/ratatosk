@@ -1,0 +1,8 @@
+part 1/2: 6 plants, 1838s last time for 6 of them
+colorsys-1    - to +          NOT fixed           by none          9 model calls    587s
+colorsys-3    if not to if    fixed     as it was by starter shape 3 model calls     89s
+fractions-3   2 to 1          fixed     as it was by starter shape 3 model calls     45s
+graphlib-3    and to or       fixed     as it was by starter shape 3 model calls    112s
+netrc-2       and to or       NOT fixed           by none          6 model calls   1095s
+sched-2       False to True   fixed     as it was by starter shape 3 model calls    572s
+4 of 6 fixed, 4 as they were; 27 model calls
