@@ -34,6 +34,9 @@ What the pile does, so the model doesn't have to:
   file isn't as pinned: rat's Willow pin, checked again before each hook,
   and the hook's own pin, by the person's seal (hook-pin; pin-hooks
   proposes them, unsealed ones run and are said once).
+- **What the task keeps is refused.** A file the task says not to change
+  ("Don't change test/test_x.py", "leave X alone") can't be edited or
+  written in it: the model is told, and so are you.
 - **Code mends before the model is told.** When an edit leaves tests
   failing, `fix`'s steps that need no model run first on the function the
   failure lands in: the book, code's own fix, the shapes, every one-token
@@ -173,6 +176,10 @@ def sizes(window: int) -> dict:
             "first": max(2, round(FIRST * s)), "fix reply": max(256, int(1024 * s))}  # fmt: skip
 
 
+#: how long a seat waits for a server that stopped answering (serve restarts
+#: one the machine killed; the 7B takes about a minute to load)
+BACK = 300
+
 RULE = """You change code in a repository, one action at a time. Reply with one JSON action.
 
 Search {words}: the places in the repository that hold these words, by file and line.
@@ -298,6 +305,22 @@ def post(url: str, model: str, chat: list[dict], fmt: dict, most: int = MOST) ->
     return doc["choices"][0]["message"]["content"] or ""
 
 
+def came_back(url: str, wait: float, every: float = 2.0) -> bool:
+    """Whether the server at URL lists its models again within WAIT seconds."""
+    import time
+
+    end = time.monotonic() + wait
+    while True:
+        try:
+            with urllib.request.urlopen(url.rstrip("/") + "/models", timeout=5):
+                return True
+        except (OSError, ValueError):
+            pass
+        if time.monotonic() >= end:
+            return False
+        time.sleep(every)
+
+
 def action_of(reply: str) -> dict | None:
     """The action a reply is, or None when it is none of the seven whole."""
     try:
@@ -350,6 +373,7 @@ class Seat:
         self.failed = False  # whether the last checks after an edit failed
         self.went: dict = {}  # each file as an edit left it failing, the step it did, a task
         self.flips = 0  # the edits that put a file back as one before left it failing
+        self.keep: set = set()  # the files a task says not to change, refused
         self.tried_before: dict = {}  # fix's tries that failed, by what the repository was
         self.mend = False  # whether code mended what the last edit left failing
         self.mends = mends  # whether code tries to mend a small edit's failure
@@ -715,6 +739,11 @@ class Seat:
         if t in ("Read", "Edit", "Write") and p is None:
             return tools.problem(f"{a['path']!r} is not a file of this repository.",
                                  "Give a path relative to the repository.")  # fmt: skip
+        if t in ("Edit", "Write") and p.relative_to(repo).as_posix() in self.keep:
+            rel = p.relative_to(repo).as_posix()
+            self.say(f"  refused {rel}: the task says not to change it")
+            return (f"Refused: the task says not to change {rel}, so it wasn't changed. "
+                    "Change the code it tests, or Done.")  # fmt: skip
         if t == "Read":
             start = a.get("from", 1)
             now = p.read_bytes() if p.is_file() else None
@@ -794,7 +823,7 @@ class Seat:
                 return blocked
             if not self.allowed(f"  $ {a['command']}"):
                 return "The person said no to this command. Don't run it again; Done, or another way."
-            code, out = tools.run(repo, argv, self.sizes["read"])
+            code, out = tools.run(repo, argv, self.sizes["read"], self.cap)
             self.rt.keep_mirror(self.box, self.repo)  # a command may change any file
             self.hook("hook-errors", "PostToolUse",
                       {"tool_name": "Bash", "tool_input": {"command": a["command"]}, "exit_code": code})  # fmt: skip
@@ -807,7 +836,20 @@ class Seat:
         last = None
         for i, fmt in enumerate(formats(only)[self.fmt :], self.fmt):
             try:
-                reply = post(self.url, self.model, chat, fmt, self.sizes["reply"])
+                try:
+                    reply = post(self.url, self.model, chat, fmt, self.sizes["reply"])
+                except urllib.error.HTTPError:
+                    raise
+                except (urllib.error.URLError, ConnectionError) as e:
+                    # a server that was killed (serve starts it again) is waited for, once
+                    self.say(f"  the server stopped answering ({e.__class__.__name__}); "
+                             f"waiting up to {BACK} seconds for it to come back")  # fmt: skip
+                    if not came_back(self.url, BACK):
+                        raise
+                    self.say(
+                        "  the server answers again; the same question asked again"
+                    )
+                    reply = post(self.url, self.model, chat, fmt, self.sizes["reply"])
                 self.fmt = i
                 return reply
             except urllib.error.HTTPError as e:
@@ -876,6 +918,7 @@ class Seat:
     def task(self, task: str) -> int:
         self.seen_reads: dict = {}
         self.went, self.flips = {}, 0
+        self.keep = kept(task, self.repo)
         moved = self.rt.keep_mirror(self.box, self.repo)  # once a task, not a search
         if moved and any(moved):
             self.say(
@@ -1140,6 +1183,28 @@ def test_files(repo: Path) -> list[str]:
     return [p.relative_to(repo).as_posix() for p in sorted(repo.rglob("*.py"))
             if is_test(p.relative_to(repo)) and p.name != "conftest.py"
             and not SKIP & set(p.relative_to(repo).parts)]  # fmt: skip
+
+
+#: "Don't change X", "do not edit X", "leave X alone": what a task keeps
+KEEP = re.compile(
+    r"\b(?:don'?t|do not|never|without)\s+(?:change|changing|edit|editing|touch|touching|modify|modifying)\s+"
+    r"((?:[\w./-]+(?:,\s*|\s+or\s+|\s+and\s+)?)+)"
+    r"|\bleave\s+([\w./-]+)\s+(?:alone|as it is|unchanged)",
+    re.I,
+)
+
+
+def kept(task: str, repo: Path) -> set[str]:
+    """The files of the repository a task says not to change, as paths
+    relative to it: only names that are files there count."""
+    out = set()
+    for m in KEEP.finditer(task):
+        for name in re.split(r",\s*|\s+or\s+|\s+and\s+", m.group(1) or m.group(2)):
+            name = name.strip().rstrip(".")
+            q = tools.inside(repo, name) if name else None
+            if q is not None and q.is_file():
+                out.add(q.relative_to(repo).as_posix())
+    return out
 
 
 def is_test(p: Path) -> bool:

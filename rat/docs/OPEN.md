@@ -132,13 +132,32 @@ with it. Each is a question for the owner before it is built.
   Counter) and minimum_spanning_tree (`list()` round a set it changes)
   are other code that gives the correct program's answer on 3000 random
   inputs each (2026-12-11).
-- **Neither the tests nor the server are held to a memory limit.** A
-  model's bad edit can make a test eat memory, and the kernel then kills
+- **The tests are held to a memory limit, and `serve` halves the server (2026-12-12).**
+  A model's bad edit can make a test eat memory, and the kernel then kills
   the biggest process, which is the model server, not the test: bucketsort
   did this on the 7B until its tests ran under `ulimit -v` (2 GB, set
-  outside rat). With that, the 7B's own server still grew past 12 GB on
-  three long sittings and was killed; rat saw "no answer". rat sets no
-  limit on either.
+  outside rat). Now every test rat runs (hook-checks after an edit, fix's
+  tries and its stuck run, plant.py's) and every command the model runs is
+  held to the card's `test memory` (half this machine's with no card;
+  plant.py's the same half): past it the test gets MemoryError and
+  fails, which the model is told. Not on Windows (no `resource`). The
+  7B's own server still grew past 12 GB on three long sittings and was
+  killed; rat saw "no answer". That wasn't a leak (2026-12-12): its
+  memory held steady over requests, but it was 11.2 GB from the start,
+  the weights held twice, mapped from the file and again as this CPU's
+  repacked copy (AMX). Not mapped (`--use_mmap false`) it holds 6.9 GB,
+  at the same speed (the same 1335-token prompt: read at 68 and 70 tokens
+  a second, answered at 3.9 to 4.4 and 4.2 to 4.6). `serve` starts
+  llama-cpp-python's server that way, on 127.0.0.1, and refuses what this
+  machine can't hold: about the weights, the window's cache (from the
+  file's header: layers, key-value heads, head width) and 2 GB, which for
+  the 7B at 8192 is 6.8 GiB against 6.6 held; and a window past the one
+  the model was trained for. `first` names it when no server runs. A
+  server the machine kills anyway, serve starts again (3 times at most),
+  and a sitting or fix whose question it was waits up to 300 seconds for
+  it to list its models again and asks once more, where before rat saw
+  "no answer" and the task ended. A server
+  rat didn't start is as it was started.
 
 ## `fix`
 
@@ -190,8 +209,16 @@ with it. Each is a question for the owner before it is built.
   at its 4th edit of 7, hanoi its 5th of 8, detect_cycle, kheapsort,
   pascal, reverse_linked_list and topological_ordering their 3rd); 6 of
   those were handed to fix anyway, and topological_ordering killed the
-  server. Not run
-  on the model yet: whether being told turns it, or only ends it sooner.
+  server. Run on the model (2026-12-12, the 7B, those 7 again): being
+  told mostly ends it sooner, it doesn't turn it. 3 flipped this time
+  (kheapsort, lis, topological_ordering) and were told; lis and
+  topological_ordering put the file back again at the very next edit,
+  kheapsort made five new edits first and then went back. All three were
+  handed to fix, which fixed none. hanoi passed in 5 steps without
+  flipping, pascal was fixed by fix, and topological_ordering no longer
+  killed the server. Two others (detect_cycle, reverse_linked_list)
+  edited the test file the task says not to change. Since then the seat
+  refuses an edit or write to a file the task says not to change.
 - **A loop still costs minutes.** After the first try ends, a try's limit
   is ten times the slowest (at least 5 seconds), but the first run of a
   test that loops waits 120 seconds, and suspects runs the looping tests
@@ -275,7 +302,7 @@ with it. Each is a question for the owner before it is built.
   seal: 9 seconds with Qwen2.5 3B Instruct on llama-cpp-python. Still before
   it: getting rat and Willow (the packaging) and a model server running,
   which rat doesn't do. llama-cpp-python's server says no window, and the
-  answer came with a line about `--ctx`; since Willow's model-window 0.2.0
+  answer came with a line about `--ctx`; since Willow's model-window 0.1.0
   (2026-12-11, pinned) it is read from the server's own refusal of a chat
   longer than any window here (131072 words, refused in about half a second,
   naming the window), sent only to a server whose /openapi.json says it is
