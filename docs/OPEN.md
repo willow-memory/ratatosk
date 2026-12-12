@@ -1,0 +1,308 @@
+# Open
+
+What rat doesn't do yet, and what someone else needs before they can run
+with it. Each is a question for the owner before it is built.
+
+## Detaching from the Willow checkout
+
+- **rat needs a Willow git checkout beside it.** The pin names 71 files
+  (kernel.py, 26 add-ons, 2 deps add-ons), each by SHA-256 at one commit,
+  and nothing else in Willow matters to it. A `WILLOW` that isn't a git
+  checkout already runs where it is, held to the pin; what's missing is a
+  way to get those files onto a machine without all of Willow.
+- **`willow_pin.py bundle` (2026-12-08)** is the build step: it writes the
+  pin's files at the pinned commit, each held to its hash, with Willow's
+  LICENSE and the pin, into `willow/`; with no `WILLOW` set, rat runs it.
+  From a folder with no Willow anywhere near, `ask` and `fix --code-only`
+  ran from it. It is meant for the provider and osier too, whose
+  willow_pin.py is the same file.
+- **A pin can miss what an add-on reaches.** The first bundle failed:
+  batch-ask's scan.py puts its sibling `todo` on its path, and the pin
+  didn't name `todo`, which a full copy of Willow had hidden. It is pinned
+  now. Since 2026-12-11 repin refuses a pin whose files reach, by their own
+  place (`Path(__file__)...parents[N] / "NAME"`), a file of the commit the
+  pin doesn't hold, and names it (`reaches`); without `todo` it names
+  batch-ask's scan.py. The provider's (127 files) and osier's (32) pins
+  miss none. A reach by any other spelling isn't seen. Their
+  willow_pin.py, the same file, doesn't have this yet.
+- **The plan (2026-12-08): rat becomes willow-ratatosk on PyPI.** The
+  owner's word: archive what is on ratatosk's head now, move rat into it,
+  and release. No one but the owner uses the old package, so nothing needs
+  keeping for others. The pieces:
+  - at build, `bundle` (done); Willow has a LICENSE (Apache 2.0) but no
+    NOTICE at the pinned commit; what is left is the packaging itself,
+    putting rat and its `willow/` into the wheel;
+  - the hashes are still checked before anything runs, since files in
+    site-packages can be edited too; seals on hook hashes carry over;
+  - `repin` and `follow` become the maintainer's: a user moves Willow by
+    upgrading rat;
+  - in-process (llama-cpp-python) and layered (AirLLM) as extras; the base
+    install is the standard library;
+  - the console commands (`ratatosk`, `ratatosk-listen` today) become
+    rat's; release-please is already set up there.
+- **Run from read-only files: it runs (2026-12-11).** rat at its head and
+  a fresh `bundle`, on a read-only mount with no `__pycache__` and no
+  `WILLOW`: `check` found the bundle, `start`, `ask` and `fix --code-only`
+  (which mended a planted `+ 1`) ran, the box and repository elsewhere;
+  and rat's whole test suite passed from the mount (218, with `WILLOW` at a
+  checkout, since the tests need one). Not yet from a wheel in a real
+  site-packages, which waits on the packaging.
+
+## `code`, the seat
+
+- **The repository is `--to` (2026-12-08)**, the owner's choice for a rat
+  card in Willow: rat writes it, so it is never a box's pile, and the box
+  reads a mirror of it kept beside the box. It is walked once a task, not
+  a search, and a file rat writes goes to it alone; on 30,000 files the
+  first mirror took 4.5 s, each task's walk 1.3 s, one file half a
+  millisecond. It still costs the repository's text again on disk (119 MB
+  for 119 MB); hard links would cost none, but a write to the repository
+  would then change the box's pile under it.
+
+- **A small benchmark (2026-12-08).** exercise.py gives Exercism's Python
+  exercises (the set Aider's benchmark uses) to the seat, y to everything,
+  and lets each exercise's unchanged tests decide. On five, the 3B coder
+  passed 1. A plan first passed 0, written by the coder (a plan of
+  process, not of code) or by a 3B instruct model (neater, but wrong:
+  "return None" where the tests want False). Every miss ended in the model
+  repeating itself: first reading a file it had, which the next reply's
+  grammar now turns away from, then editing with a test's line as `old`,
+  which the seat now answers with where that text is and the file itself.
+- **fix's stages come first (2026-12-09).** A test that fails after an
+  edit goes to the book, code's own fix, the shapes and the one-token and
+  one-statement changes, on the function the failure lands in, before the
+  model is told; one that passes waits on the person's `y`. Not yet: the
+  trim (it undoes a model's added pieces the tests don't need, which here
+  is the model's own edit), and a failure that lands in no function (a
+  module's constant) still goes straight back.
+  On the Exercism five (2026-12-09, the 3B coder) it ran 13 times and
+  fixed nothing: 0 of 5 passed, against 1 of 5 the run before (whose
+  prompts differed, so not the same run). The model writes whole functions
+  from a stub, wrong in their logic, which no one-token or one-statement
+  change mends, and each mend tries up to 120 changes (230 tries on
+  matching-brackets). It may still pay on an edit that nearly works; held
+  to edits of a few lines, it would cost nothing on the rest.
+  Held to edits of three lines or fewer (`SMALL`; `--mend no` turns it
+  off), on 13 QuixBugs where the model edits a planted bug (2026-12-09,
+  the 3B coder, each run once): 4 of 13 passed with the mend, 2 of 13
+  without. It ran 6 times on 4 exercises and mended 2, both with no model
+  asked: knapsack (`<` to `<=`, the planted bug) and levenshtein (a shape,
+  1 to 0); the model alone failed both. Steps were the same or fewer on
+  every exercise but reverse_linked_list (7 against 6). One run each, so
+  the 2 could be luck; the mends themselves are not.
+  On all 38 QuixBugs exercise.py can build (2026-12-10, the same 3B and
+  server): 6 of 38 passed with the mend, 3 without. Of the 5 that passed
+  one way only, 4 went the mend's way, and each was the mend's own fix with
+  no model asked (knapsack `<` to `<=`, levenshtein 1 to 0,
+  find_first_in_sorted `<=` to `<`, rpn_eval's arguments swapped); the
+  1 the other way, flatten, had no mend fire in it: the server's answers
+  drifted and the model went on to edit the test. Steps: 203 with the
+  mend, 213 without. Run again, knapsack, levenshtein and sieve came out
+  the same both ways. A sign test on 4 against 1 says p = 0.375, so the
+  count alone doesn't settle it; what does is that each of the 4 is a fix
+  the mend made itself, and nothing it did lost one.
+  The 3B's numbers are low: in 29 of its 76 sittings no edit applied,
+  because it sends `old` without the line's indent and the whole-lines
+  rule refused it (both ways alike). tools.py now takes such an `old` as
+  the line it names (2026-12-10); the 3B wasn't run again.
+  The 7B coder on the same 38 (2026-12-10, after that change, each run
+  once): 3 killed the model server, each way (shunting_yard,
+  topological_ordering, wrap), and are left out. Of the other 35, 15
+  passed with the mend, 11 without; the 4 that passed one way only all
+  went the mend's way (bucketsort, knapsack, quicksort, rpn_eval), none
+  the other. Steps: 193 with the mend, 210 without. 4 against 0 is p =
+  0.125 on a sign test: the same direction as the 3B, still one run.
+  With the hand-off (2026-12-11, the same 7B and server, each run once): a
+  sitting that stalls (a loop, out of steps, or done with tests failing)
+  hands its failing tests to fix. The same 3 killed the server three times
+  and are left out again. Of the other 35, 27 passed with the hand-off,
+  against 15 with the mend alone; 12 passed with the hand-off only
+  (detect_cycle, find_in_sorted, kheapsort, lcs_length,
+  longest_common_subsequence, mergesort, minimum_spanning_tree, pascal,
+  reverse_linked_list, shortest_path_length, shortest_paths,
+  subsequences), none the other way. 21 sittings were handed and 13 of
+  those passed. 12 against 0 is p = 0.0005 on a sign test. It cost more
+  time: 305 minutes against 239. Without the mend, run a second time, 11
+  passed again, the same 11 (35 of 35 agree), so the runs repeat. The 13
+  fixes after a hand-off, rebuilt from their sittings' diffs (each passes
+  its tests again), are right, not only passing: 8 are QuixBugs' correct
+  program line for line, pascal differs only in `range(0, r + 1)` against
+  `range(r + 1)`, shortest_paths writes the same `min` as an `if`, and
+  kheapsort (a heap one wider), lcs_length (a table in place of a
+  Counter) and minimum_spanning_tree (`list()` round a set it changes)
+  are other code that gives the correct program's answer on 3000 random
+  inputs each (2026-12-11).
+- **The tests are held to a memory limit, and `serve` halves the server (2026-12-12).**
+  A model's bad edit can make a test eat memory, and the kernel then kills
+  the biggest process, which is the model server, not the test: bucketsort
+  did this on the 7B until its tests ran under `ulimit -v` (2 GB, set
+  outside rat). Now every test rat runs (hook-checks after an edit, fix's
+  tries and its stuck run, plant.py's) and every command the model runs is
+  held to 3 GB (`tools.MEMORY`): past it the test gets MemoryError and
+  fails, which the model is told. Not on Windows (no `resource`). The
+  7B's own server still grew past 12 GB on three long sittings and was
+  killed; rat saw "no answer". That wasn't a leak (2026-12-12): its
+  memory held steady over requests, but it was 11.2 GB from the start,
+  the weights held twice, mapped from the file and again as this CPU's
+  repacked copy (AMX). Not mapped (`--use_mmap false`) it holds 6.9 GB,
+  at the same speed (the same 1335-token prompt: read at 68 and 70 tokens
+  a second, answered at 3.9 to 4.4 and 4.2 to 4.6). `serve` starts
+  llama-cpp-python's server that way, on 127.0.0.1, and refuses what this
+  machine can't hold: about the weights, the window's cache (from the
+  file's header: layers, key-value heads, head width) and 2 GB, which for
+  the 7B at 8192 is 6.8 GiB against 6.6 held; and a window past the one
+  the model was trained for. `first` names it when no server runs. A
+  server the machine kills anyway, serve starts again (3 times at most),
+  and a sitting or fix whose question it was waits up to 300 seconds for
+  it to list its models again and asks once more, where before rat saw
+  "no answer" and the task ended. A server
+  rat didn't start is as it was started.
+
+## `fix`
+
+- **Python only.** Trails, `edits`, `swaps` and the tests are Python's.
+- **Passing isn't right on weak tests.** With no model, 12 of the 40
+  QuixBugs pass; 3 were counted not right. Looked at again (2026-12-09),
+  one is wrong: depth_first_search's `search_from(goalnode) for nextnode in
+  ...` says yes whenever the start has a successor. minimum_spanning_tree's
+  differs from QuixBugs' fix but gave Kruskal's weight on 3000 random
+  graphs; next_permutation's `not a < b` differs from `a > b` only on equal
+  elements, which a permutation hasn't.
+  Now a fix no model was needed for is held to two more looks, and what
+  they find is said before your `y` (`loose`): the other one-token and
+  one-statement changes to the lines it changed that pass too (the tests
+  don't decide those lines), and a name it stops reading but still sets.
+  On the 40, the 12 fixed are the same; `loose` spoke on 3: the wrong one
+  (`nextnode` set and never read), and two right ones whose other passing
+  change is the same on every input the tests could give
+  (next_permutation's `<=`, levenshtein's arguments swapped, which it is
+  symmetric in). It says the tests are weak, not that the fix is wrong.
+  Ranked by (2026-12-09): among passing fixes, one that leaves a name set
+  and never read goes after one that doesn't, the no-model stages' and the
+  model's runs alike, before how many runs agree. Only that half ranks:
+  the other passing changes to a line take up to LOOSE test runs a fix, so
+  they are looked for in the fix shown alone.
+  A model's fix is looked at too, after the trim, and a name a fix adds
+  and never reads is said as well. On the 15 QuixBugs the 3B fixed by model
+  before (2026-12-09, all 15 fixed again, 2 as they were): `loose` spoke on
+  3 (find_in_sorted, get_factors, lcs_length), each an edge the tests don't
+  reach (`start + 1` for `mid + 1` still finds it, slower; `n >= 1` for
+  `n > 1`; a table one row larger).
+- **A try that failed isn't run again (2026-12-11).** The 7B's sittings
+  re-ran the same code fixes on the same code: a model that flips a line
+  back and forth (lis between `ends = [0]` and `ends = [-1]`, detect_cycle
+  between two `if` lines) puts the file back as it was, and each mend then
+  tried every fix again. Of the 1216 code tries in those sittings' mends,
+  644 were a try list the sitting had already run. fix now keeps, on the
+  seat, each try that failed by what decides it (the file with the try in
+  place, the rest of the repository's Python files, the tests asked and
+  what failed before) and says `again N that failed before...` in place of
+  running them; a model's run that gives code tried before isn't run
+  either. Not kept while the tests hang.
+- **A model flipping a line is caught (2026-12-11).** An edit that puts a
+  file back as an earlier edit in the task left it, with tests failing, is
+  said to the model the first time (`back`, "don't go back to either") and
+  ends the task the second, the tests handed to fix. Read from the 7B's
+  sittings by their diffs (an edit the reverse of an earlier failing one),
+  11 of 38 flipped; 7 flipped twice or more and would now end sooner (lis
+  at its 4th edit of 7, hanoi its 5th of 8, detect_cycle, kheapsort,
+  pascal, reverse_linked_list and topological_ordering their 3rd); 6 of
+  those were handed to fix anyway, and topological_ordering killed the
+  server. Run on the model (2026-12-12, the 7B, those 7 again): being
+  told mostly ends it sooner, it doesn't turn it. 3 flipped this time
+  (kheapsort, lis, topological_ordering) and were told; lis and
+  topological_ordering put the file back again at the very next edit,
+  kheapsort made five new edits first and then went back. All three were
+  handed to fix, which fixed none. hanoi passed in 5 steps without
+  flipping, pascal was fixed by fix, and topological_ordering no longer
+  killed the server. Two others (detect_cycle, reverse_linked_list)
+  edited the test file the task says not to change. Since then the seat
+  refuses an edit or write to a file the task says not to change.
+- **A loop still costs minutes.** After the first try ends, a try's limit
+  is ten times the slowest (at least 5 seconds), but the first run of a
+  test that loops waits 120 seconds, and suspects runs the looping tests
+  again with a 300-second limit of its own: bitcount and sqrt each took
+  about ten minutes, most of it there. Since 2026-12-11 suspects isn't
+  asked once the tests hang (its run waits for every test to end, so it
+  could only time out): code-only, bitcount 607s to 282s, sqrt 595s to
+  294s. What is left is the first run's 120 seconds, hook-checks' own
+  limit, and the 30 of the run that finds where it is stuck.
+- **The trim undoes whole pieces.** A model's rewrite the tests need all of
+  (get_factors, lcs_length) stays a rewrite. Seen on real fixes
+  (2026-12-09, the 3B, 15 QuixBugs): it took something out of 11, and the
+  3B's shortest_paths came down to QuixBugs' own one-line fix, its
+  negative-cycle check undone. A line that only sets a name nothing reads
+  is now taken out too: lcs_length's rewrite lost its `end_index`, twice
+  set and never read, but is still a rewrite.
+  A fix that, trimmed, still changes more than three lines is asked for
+  once more as the least change to the code as it was (`least`), and shown
+  in its place when it changes fewer and passes. On the 3B's 15 (the same
+  15 fixed, 2 as they were): asked 3 times; lcs_length came from 11 lines
+  to 9, still a rewrite, and get_factors' and shortest_paths' answers
+  weren't smaller. A small model given its own passing rewrite mostly
+  writes it again; QuixBugs' one-line fix to lcs_length (`dp[i - 1, j -
+  1]`) wasn't found. A fix-book shape learned from a fix you allowed may
+  do better; it isn't measured.
+  The 7B coder on the same 15 (2026-12-10): 14 fixed (1 back to the code
+  as it was), wrap not; 49 model calls. The trim took something out of 7 (4 of 5
+  changes from breadth_first_search, 2 of 3 from detect_cycle and to_base,
+  a comment from kheapsort). `least` was asked 4 times and made 1 smaller:
+  lcs_length from 6 lines to 3, which passes; depth_first_search (5),
+  get_factors (8) and shortest_paths (4) stayed rewrites. `loose` spoke on
+  3, the 3B's edges again but shortest_paths' `<` for `<=` in place of
+  lcs_length's.
+- **Two QuixBugs results, looked into (2026-12-11).** depth_first_search:
+  both runs try search_from first and no one-statement change fixes it;
+  code-only then goes up to depth_first_search and keeps the wrong
+  `search_from(goalnode)`, while the full run asks the model on
+  search_from before going up, and the 3B's `nodesvisited.add(node)` is
+  QuixBugs' own fix. So the model's is the right one, not a mislabel.
+  shortest_path_lengths: both runs keep the same row first, a one-statement
+  change that writes `length_by_edge[i, j]` in place of
+  `length_by_path[i, j]`, passing one test and leaving 3 failing. It is
+  wrong: it writes into the caller's own dict, and passes that one test
+  only because the test reads it back. Code-only stops there, not fixed;
+  the full run's model then rewrites the loop (the right Floyd step, `[k,
+  j]`), and plant.py called it a statement change because it credited the
+  first row kept. It now credits the last (`credit`). Open: a row that
+  leaves tests failing is kept on the strength of one passing, and this
+  one was wrong.
+
+## `suggest`
+
+- **Shaped in both tiers (2026-12-09).** The model loaded inside rat is
+  asked as a server's is, for an answer and the passages it cites, by
+  llama.cpp's grammar, and held to them by sentence-check (`--checked`,
+  always). On a box holding a recipe, qwen0.5b and coder1.5b each answered
+  "lard [1]" and "40 minutes [1]"; the second was struck until
+  sentence-check read "forty" in the passage as 40 (Willow 935251fd).
+- **Two questions, two models.** That's a check that it runs, not a
+  measure; the describe-read study is where the small models are measured.
+
+## Benchmarks
+
+- **They are small.** 40 QuixBugs bugs and plants rat made itself. Real
+  bugs in real projects (SWE-bench Lite or the like) would be the honest
+  next measure.
+- **QuixBugs' builder is in rat (2026-12-11): `quixbugs.py`.** It makes
+  the same 40 plants, modules and tests as the scratch-folder one did (the
+  rows' own `test1()` calls at the top left out, as before), each module
+  passing its tests and each plant failing them, but a module now ends in
+  a newline, so a fix can read "as they were". The runs above were made
+  before that, so none of them reads as it was.
+
+## Someone else's first run
+
+- **`first` (2026-12-11): one command from a folder to a first answer.**
+  It lays a box over the folder once (under `RAT_HOME`, `~/.rat`, key
+  beside it), lists the servers running here, and asks the first model the
+  first running server offers (or `--model`), or shows the passages when
+  none runs. From a folder of one note to a cited answer waiting on the
+  seal: 9 seconds with Qwen2.5 3B Instruct on llama-cpp-python. Still before
+  it: getting rat and Willow (the packaging) and a model server running,
+  which rat doesn't do. llama-cpp-python's server says no window, and the
+  answer came with a line about `--ctx`; since Willow's model-window 0.1.0
+  (2026-12-11, pinned) it is read from the server's own refusal of a chat
+  longer than any window here (131072 words, refused in about half a second,
+  naming the window), sent only to a server whose /openapi.json says it is
+  llama-cpp-python, and the line is gone.
