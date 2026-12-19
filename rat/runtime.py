@@ -35,7 +35,10 @@ first    one command from a folder to a first answer: a box over FOLDER
          the model servers running here; and with a QUESTION, the answer a
          model running here suggests (the first model the first running
          server offers, or `--model`; `--url` for a server on a port of its own), or with none running, the passages
-         the box holds for it. Run again, the box made before is used.
+         the box holds for it. Under an answer, each passage it cites,
+         whole: a passage's own words can answer another question, and
+         that is yours to see before you seal. Run again, the box made
+         before is used.
 start    makes your box the first time, by the kernel's own `init`: your
          folder read where it is (`--pile`, or `--from` for several places),
          never copied; with neither, a new folder beside the box (BOX-files).
@@ -964,7 +967,34 @@ def first(argv: list[str]) -> int:
     print(
         f"answer {model} suggests, from the passages your box holds; it waits on your seal:"
     )
-    return suggest(["--box", str(box), "--url", url, "--model", model, question])
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        code = suggest(["--box", str(box), "--url", url, "--model", model, question])
+    sys.stdout.write(said.getvalue())
+    cited(box, question, said.getvalue())
+    return code
+
+
+CITE = re.compile(r"\[(\d+)\]")
+
+
+def cited(box: Path, question: str, out: str) -> None:
+    """Under the answer, each passage it cites, whole, where it is from: what
+    you judge it by before you seal, since a passage's own words can answer
+    another question. The kernel serves the same passages for the same words,
+    so these are the ones the model was given."""
+    lines = out.splitlines()
+    nums = list(dict.fromkeys(int(n) for n in CITE.findall(lines[0]))) if lines else []
+    if not nums:
+        return
+    served = read(box, question).get("served", [])  # through privacy, as ask's
+    for n in nums:
+        if 1 <= n <= len(served):
+            p = served[n - 1]
+            text = " ".join(str(p.get("text", "")).split())
+            print(f"cites  [{n}] {p.get('where', '')}  {text}")
+        else:
+            print(f"cites  [{n}] no passage: {len(served)} were served")
 
 
 def serve(argv: list[str]) -> int:

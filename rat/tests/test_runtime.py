@@ -163,6 +163,10 @@ def test_first_makes_the_box_once_and_a_model_suggests(tmp_path, server):
     assert "made before" in got.stdout, "the box made before is used"
     assert "gemma3:4b suggests" in got.stdout and "Lard, not butter [1]." in got.stdout
     assert "waiting on your seal" in got.stdout
+    assert (
+        "cites  [1] recipes.txt:1  Biscochitos: lard, not butter, and anise seed."
+        in got.stdout
+    ), "what the answer cites, under it, to judge it by"
     assert not any(r["kind"] == "seal" for r in rows(box))
 
 

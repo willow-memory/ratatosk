@@ -25,8 +25,11 @@ library and nothing else.
 One command, one folder: it makes your box over `~/notes` where it is (once,
 under `~/.rat`, its seal key beside it, which nothing here reads), finds a
 model server running on this machine, and has its first model suggest an
-answer from the passages your box holds, waiting on your seal. With no
-server running, it shows the passages themselves. Run it again with another
+answer from the passages your box holds, waiting on your seal. Under the
+answer is each passage it cites, whole, where it is from: the check strikes
+a word no passage holds, but a passage's own words can answer another
+question, and that is for you to see before you seal. With no server
+running, it shows the passages themselves. Run it again with another
 question and the same box is used. `--model NAME` picks the model, `--url`
 a server on a port of its own. It needs Willow beside rat, or rat's bundle
 (below); everything after that is the sections that follow.
