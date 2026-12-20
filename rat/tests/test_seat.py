@@ -77,7 +77,8 @@ def test_a_task_read_edited_on_your_yes_and_done(repo, server):
     out = got.stdout
     for said in ("look   3 places hold its words", "read   src/net.py", "edit   src/net.py",
                  "-RETRY_LIMIT = 3", "+RETRY_LIMIT = 5", "allow? [y/N]",
-                 "done   Raised the retry limit to 5."):  # fmt: skip
+                 "done   Raised the retry limit to 5.",
+                 "result 1 file changed: src/net.py"):  # fmt: skip
         assert said in out, (said, out)
     first = server.sent[0]["messages"]
     assert "src/net.py:1\nRETRY_LIMIT = 3" in first[-1]["content"], (
@@ -98,6 +99,52 @@ def test_no_is_no_and_the_model_is_told(repo, server):
     assert got.returncode == 0, got.stdout
     assert (repo / "src" / "net.py").read_text() == NET
     assert "said no to this edit" in told(server)
+    assert "done   Raised the retry limit to 5." in got.stdout, "the model's word"
+    assert "result nothing in the repository changed" in got.stdout, (
+        "code's word beside it: a Done after a no changed nothing"
+    )
+
+
+def test_a_task_in_prose_is_looked_for_by_its_code_names(repo, server):
+    """The kernel serves a passage holding HOLD of a bite's words; a task in
+    prose holds few the code does, and `look` found nothing for "add a test
+    for by_category with an empty list" (2026-12-19). Its code's names are
+    then asked alone."""
+    import seat
+
+    task = "add careful assertions everywhere covering RETRY_LIMIT behaviour"
+    assert seat.code_names(task) == "RETRY_LIMIT"
+    assert seat.code_names("add smallest(items) beside os.path and getFiles") == (
+        "smallest os.path getFiles"
+    )
+    assert seat.code_names("raise the retry limit to 5") == ""
+    import runtime
+
+    assert runtime.read(repo.parent / "box", task)["state"] == "empty", (
+        "the task's own bite finds nothing"
+    )
+    server.replies = [DONE]
+    got = code(repo, server, task)
+    assert "look   no places" not in got.stdout, got.stdout
+    assert "src/net.py:1\nRETRY_LIMIT = 3" in server.sent[0]["messages"][-1]["content"]
+
+
+def test_what_was_typed_before_the_question_doesnt_answer_it(monkeypatch):
+    """An Enter pressed while the model thought, or left by a pasted task,
+    sat in the terminal and answered `allow?` as no before the person had
+    read the diff (2026-12-19, the owner's first sitting). It is dropped
+    before the question; off a terminal nothing is."""
+    termios = pytest.importorskip("termios")
+    import seat
+
+    flushed = []
+    monkeypatch.setattr(termios, "tcflush", lambda f, how: flushed.append(how))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    seat.typed_ahead()
+    assert flushed == [termios.TCIFLUSH]
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    seat.typed_ahead()
+    assert flushed == [termios.TCIFLUSH], "a pipe's answers are kept"
 
 
 def test_an_edit_of_a_file_never_read_is_blocked_by_hook_read_first(repo, server):
@@ -106,6 +153,10 @@ def test_an_edit_of_a_file_never_read_is_blocked_by_hook_read_first(repo, server
     assert "allow?" not in got.stdout, "blocked before anyone is asked"
     assert (repo / "src" / "net.py").read_text() == NET
     assert told(server).startswith("Result:\nhook-read-first blocked it:")
+    assert "  not    hook-read-first blocked it:" in got.stdout, (
+        "the person is told why too, not the model alone"
+    )
+    assert "result nothing in the repository changed" in got.stdout
 
 
 def test_hook_impact_names_the_places_that_name_the_file(repo, server):
@@ -733,6 +784,73 @@ def test_a_failure_no_code_fix_mends_is_handed_back_as_it_was(repo, server):
     assert (repo / "src" / "calc.py").read_text() == 'def double(x):\n    return "x"\n'
     words = told(server)
     assert "assert 'x' == 8" in words and "code fixed" not in words
+
+
+TALLY = '''def by_category(items):
+    """Each category's total, as a dict."""
+    out = {}
+    for i in items:
+        out[i["category"]] = out.get(i["category"], 0) + i["amount"]
+    return out
+'''
+
+
+def tally(repo):
+    """The owner's first sitting (2026-12-19), cut down: by_category and a
+    test it passes."""
+    (repo / "src" / "tally.py").write_text(TALLY)
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_tally.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+        "import tally\n\n\ndef test_by_category():\n"
+        "    items = [{'category': 'food', 'amount': 2}, {'category': 'food', 'amount': 3}]\n"
+        "    assert tally.by_category(items) == {'food': 5}\n"
+    )
+    return act(
+        "Edit",
+        path="src/tally.py",
+        old="def by_category(items):\n",
+        new="def by_category(items):\n    return {}\n",
+    )
+
+
+def test_an_edit_that_broke_passing_tests_can_be_put_back(repo, server):
+    """The model put `return {}` above by_category's body; the mend tried 21
+    changes, none on the line just added, and fix later took the docstring
+    out with it. When no mend passes and the tests passed before the edit,
+    putting it back is asked, as its own question."""
+    broke = tally(repo)
+    server.replies = [act("Read", path="src/tally.py"), broke, DONE]
+    got = code(repo, server, "add a test for by_category with an empty list", "y", "y")
+    out = got.stdout
+    assert "mend   code's own fixes first" in out, "the mends come first"
+    assert "undo   the tests passed before this edit; put it back as it was?" in out
+    assert "-    return {}" in out.split("undo   ")[1]
+    assert (repo / "src" / "tally.py").read_text() == TALLY, "as it was, docstring too"
+    assert "undone src/tally.py is as it was, and its tests pass" in out
+    assert "put src/tally.py back as it was. The task isn't done" in told(server)
+    assert "result nothing in the repository changed" in out
+
+
+def test_no_to_the_undo_leaves_the_edit(repo, server):
+    broke = tally(repo)
+    server.replies = [act("Read", path="src/tally.py"), broke, DONE]
+    got = code(repo, server, "add a test for by_category", "y", "n")
+    assert "undo   the tests passed" in got.stdout
+    assert "    return {}\n" in (repo / "src" / "tally.py").read_text()
+    assert "result 1 file changed: src/tally.py" in got.stdout
+
+
+def test_the_mend_tries_the_lines_an_edit_wrote_first():
+    import fix
+
+    f = fix.Fix.__new__(fix.Fix)
+    f.near = {"return {}"}
+    tries = [("out = {}", "a", "1"), ("return {}", "b", "2"), ("return out", "c", "3")]
+    assert [c for *_, c in f.nearest(tries)] == ["2", "1", "3"]
+    f.near = set()
+    assert f.nearest(tries) == tries
 
 
 def test_a_file_put_back_as_it_was_isnt_mended_again(repo, server):

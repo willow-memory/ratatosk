@@ -142,6 +142,44 @@ MOST = 2048
 #: one the machine killed; the 7B takes about a minute to load)
 BACK = 300
 
+
+#: a word written as code: snake_case, a call, a dotted name, camelCase
+CODE_WORD = re.compile(r"[A-Za-z_]\w*(?:\.\w+)*\(?")
+
+
+def code_names(text: str) -> str:
+    """The words of TEXT written as code, in order, once each, without a
+    call's bracket: "add smallest(items) beside by_category" gives
+    "smallest by_category"; "" when it has none."""
+    out = []
+    for w in CODE_WORD.findall(text):
+        name = w.rstrip("(")
+        if (
+            "_" in name.strip("_")
+            or w.endswith("(")
+            or "." in name
+            or re.search(r"[a-z][A-Z]", name)
+        ) and name not in out:
+            out.append(name)
+    return " ".join(out)
+
+
+def typed_ahead() -> None:
+    """Drop what was typed at the terminal before a question was shown: an
+    Enter pressed while the model thought, or one left by a pasted task, would
+    otherwise answer it, and an empty answer is no. Off a terminal, or where
+    there is no termios (Windows), nothing is dropped."""
+    try:
+        import termios
+    except ImportError:
+        return
+    try:
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except (termios.error, OSError, ValueError):
+        pass
+
+
 RULE = """You change code in a repository, one action at a time. Reply with one JSON action.
 
 Search {words}: the places in the repository that hold these words, by file and line.
@@ -321,6 +359,9 @@ class Seat:
         self.rt, self.repo, self.box, self.root = runtime, Path(repo).resolve(), Path(box).resolve(), root  # fmt: skip
         self.url, self.model, self.steps = url, model, steps
         self.answer, self.say = answer, say
+        self.wrote: dict = {}
+        self.ran = 0
+        self.asked = False
         self.session = uuid.uuid4().hex
         self.python = python  # the Python the repository's tests run under
         # a plan written and allowed before any change: (url, model) of the
@@ -355,6 +396,12 @@ class Seat:
                 "The search was refused: " + (doc["why"] or doc["said"]).strip()
             )
         served = [s for s in doc.get("served", []) if not s.get("echo")]
+        names = code_names(words)
+        if not served and names and names != words:
+            # the kernel serves a passage holding HOLD of the words: a task in
+            # prose ("add a test for by_category with an empty list") holds
+            # few the code does, so its code's own names are asked alone
+            return self.places(names)
         if not served:
             return (
                 "Nothing in the repository holds those words. Try other words, or Glob."
@@ -546,9 +593,10 @@ class Seat:
                 notes.append(o["additionalContext"])
         return None, notes
 
-    def checked(self, name: str, p: Path) -> str:
+    def checked(self, name: str, p: Path, quiet: bool = False) -> str:
         """hook-checks after an edit: the file compiled and the tests that
-        reach it run, what failed handed back; said to the person in a line."""
+        reach it run, what failed handed back; said to the person in a line,
+        unless QUIET."""
         code, out, err = self.hook("hook-checks", "PostToolUse",
                                    {"tool_name": name, "tool_input": {"file_path": str(p)}})  # fmt: skip
         try:
@@ -562,14 +610,16 @@ class Seat:
         )
         if code != 0:
             words = f"hook-checks couldn't check it: {err.strip()}"
-        if words:
+        if words and not quiet:
             first = words.splitlines()[0]
             self.say(f"  checks {first}")
         if words and code == 0 and doc.get("decision") != "block":
             words += " Its checks pass: if that was the task, say Done."
         return words
 
-    def mended(self, words: str, before: str = "", after: str = "") -> str:
+    def mended(
+        self, words: str, before: str = "", after: str = "", path: str = ""
+    ) -> str:
         """When an edit leaves tests failing, fix's steps that need no model
         come first, on the function the failure lands in: the book, code's
         own fix, the shapes most people make, then every one-token and
@@ -591,8 +641,11 @@ class Seat:
             return words
         t = ts[0]
         self.say(f"  mend   code's own fixes first, on {t.name} in {t.rel}")
+        f = fix.Fix(self, 0, test_files(self.repo), False, [])
+        if path == t.rel:  # the lines this edit wrote are tried first
+            f.near = added_lines(before, after)
         before = t.p.read_text(encoding="utf-8")
-        if not fix.Fix(self, 0, test_files(self.repo), False, []).one(t):
+        if not f.one(t):
             return words
         after = t.p.read_text(encoding="utf-8")
         self.rt.mirror_one(self.box, self.repo, t.p)
@@ -602,6 +655,31 @@ class Seat:
         return (f"Your edit left tests failing, and code fixed {t.name} in {t.rel} "
                 f"without you; the person allowed it:\n{diff(t.rel, before, after)}\n"
                 + self.now(t.p, t.rel) + ("\n" + again if again else ""))  # fmt: skip
+
+    def undone(self, name: str, p: Path, path: str, before: str, after: str) -> str:
+        """An edit you allowed left tests failing and no mend passed: when the
+        tests passed on the file as it was (BEFORE), putting it back is asked
+        of you, as its own question. A near miss is a mend's to keep, so this
+        comes only after the mends; "" when it isn't asked or you said no."""
+        p.write_text(before, encoding="utf-8")
+        self.checked(name, p, quiet=True)
+        passed_before = not self.failed
+        p.write_text(after, encoding="utf-8")
+        self.failed = True
+        if not passed_before:  # they failed before it too: not this edit's doing
+            return ""
+        if not self.allowed(
+            "  undo   the tests passed before this edit; put it back as it was?\n"
+            + diff(path, after, before)
+        ):
+            return ""
+        p.write_text(before, encoding="utf-8")
+        self.rt.mirror_one(self.box, self.repo, p)
+        self.failed = False
+        self.say(f"  undone {path} is as it was, and its tests pass")
+        return (f"Your edit left tests failing that passed before it, and the person "
+                f"put {path} back as it was. The task isn't done: another way, or Done.\n"
+                + self.now(p, path))  # fmt: skip
 
     def back(self, p: Path, path: str) -> str:
         """A model that flips a line back and forth puts the file back as an
@@ -652,6 +730,9 @@ class Seat:
 
     def allowed(self, show: str) -> bool:
         self.say(show)
+        self.asked = True
+        if self.answer is input:
+            typed_ahead()  # only what is typed after the question answers it
         try:
             return self.answer("  allow? [y/N] ").strip().lower() == "y"
         except EOFError:
@@ -719,8 +800,13 @@ class Seat:
             if not self.allowed(flag + diff(a["path"], before, after)):
                 return "The person said no to this edit. Don't make it again; Done, or another way."
             p.write_text(after, encoding="utf-8")
+            self.wrote.setdefault(a["path"], before)
             self.rt.mirror_one(self.box, self.repo, p)
-            said = self.mended(self.checked("Edit", p), before, after)
+            said = self.mended(self.checked("Edit", p), before, after, a["path"])
+            if self.failed and not self.mend:
+                put_back = self.undone("Edit", p, a["path"], before, after)
+                if put_back:
+                    return "\n".join([f"Edited {a['path']}.", *notes, put_back])
             # a mended file is shown as it is after the mend, not before it
             done = f"Edited {a['path']}." + (
                 "" if self.mend else " " + self.now(p, a["path"])
@@ -734,14 +820,22 @@ class Seat:
             )
             if blocked:
                 return blocked
-            before = p.read_text(encoding="utf-8") if p.is_file() else ""
+            existed = p.is_file()
+            before = p.read_text(encoding="utf-8") if existed else ""
             flag = "  (this changes a test)\n" if is_test(p.relative_to(repo)) else ""
             if not self.allowed(flag + diff(a["path"], before, a["content"])):
                 return "The person said no to this file. Don't write it again; Done, or another way."
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(a["content"], encoding="utf-8")
+            self.wrote.setdefault(a["path"], before if existed else None)
             self.rt.mirror_one(self.box, self.repo, p)
-            said = self.mended(self.checked("Write", p), before, a["content"])
+            said = self.mended(
+                self.checked("Write", p), before, a["content"], a["path"]
+            )
+            if existed and self.failed and not self.mend:
+                put_back = self.undone("Write", p, a["path"], before, a["content"])
+                if put_back:
+                    return "\n".join([f"Wrote {a['path']}.", *notes, put_back])
             # a mended file is shown as it is after the mend, not before it
             done = f"Wrote {a['path']}." + (
                 "" if self.mend else " " + self.now(p, a["path"])
@@ -759,6 +853,7 @@ class Seat:
             if not self.allowed(f"  $ {a['command']}"):
                 return "The person said no to this command. Don't run it again; Done, or another way."
             code, out = tools.run(repo, argv)
+            self.ran += 1
             self.rt.keep_mirror(self.box, self.repo)  # a command may change any file
             self.hook("hook-errors", "PostToolUse",
                       {"tool_name": "Bash", "tool_input": {"command": a["command"]}, "exit_code": code})  # fmt: skip
@@ -842,6 +937,8 @@ class Seat:
     def task(self, task: str) -> int:
         self.seen_reads: dict = {}
         self.went, self.flips = {}, 0
+        self.wrote: dict = {}  # each file written this task: its text before (None: new)
+        self.ran = 0  # commands run this task
         self.keep = kept(task, self.repo)
         moved = self.rt.keep_mirror(self.box, self.repo)  # once a task, not a search
         if moved and any(moved):
@@ -886,6 +983,7 @@ class Seat:
                 continue
             if act["tool"] == "Done":
                 self.say(f"  done   {act['say']}")
+                self.say(f"  result {self.result()}")  # code's word, not the model's
                 return self.handed("", quiet=True)
             key = json.dumps(
                 {k: v for k, v in act.items() if k != "why"}, sort_keys=True
@@ -894,8 +992,13 @@ class Seat:
             if asked[key] > 3:  # the hooks have had their word on the third
                 return self.handed("the model asked for the same action a fourth time")
             self.say(f"  {line_of(act)}")
-            self.reread = False
+            self.reread, self.asked = False, False
             seen = self.shown(self.act(act))
+            if act["tool"] in ("Edit", "Write", "Bash") and not self.asked:
+                # turned away before you were asked: say why, not to the model alone
+                self.say(
+                    f"  not    {tools.clip(seen.splitlines()[0] if seen else '', 160)}"
+                )
             steps.append((reply, line_of(act), seen))
             if self.flips >= FLIPS:
                 return self.handed(
@@ -908,6 +1011,24 @@ class Seat:
                 only = tuple(x for x in TOOLS if x != act["tool"])
                 self.say(f"  next   not {act['tool']} again: one of {', '.join(only)}")
         return self.handed(f"after {self.steps} steps")
+
+    def now_text(self, rel: str) -> str | None:
+        """REL's text as it is now; None when there is no such file."""
+        p = self.repo / rel
+        return p.read_text(encoding="utf-8") if p.is_file() else None
+
+    def result(self) -> str:
+        """What this task changed, as rat saw it: the model's Done is its
+        own word, and can come after every edit was said no to."""
+        ran = (
+            f"{self.ran} command{'' if self.ran == 1 else 's'} run" if self.ran else ""
+        )
+        changed = [rel for rel, was in self.wrote.items() if self.now_text(rel) != was]
+        if not changed:
+            return "nothing in the repository changed" + (f"; {ran}" if ran else "")
+        n = len(changed)
+        return (f"{n} file{'' if n == 1 else 's'} changed: " + ", ".join(changed)
+                + (f"; {ran}" if ran else ""))  # fmt: skip
 
     def handed(self, why: str, quiet: bool = False) -> int:
         """The model stopped (WHY), or said it was done (QUIET): the tests
@@ -1010,6 +1131,12 @@ def lines_changed(before: str, after: str) -> int:
     """How many lines an edit took out or put in, the larger."""
     d = list(difflib.ndiff(before.splitlines(), after.splitlines()))
     return max(sum(s.startswith("- ") for s in d), sum(s.startswith("+ ") for s in d))
+
+
+def added_lines(before: str, after: str) -> set[str]:
+    """The lines an edit put in, stripped: where the mend looks first."""
+    d = difflib.ndiff(before.splitlines(), after.splitlines())
+    return {s[2:].strip() for s in d if s.startswith("+ ") and s[2:].strip()}
 
 
 def test_files(repo: Path) -> list[str]:

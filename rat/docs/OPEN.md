@@ -158,6 +158,47 @@ with it. Each is a question for the owner before it is built.
   "no answer" and the task ended. A server
   rat didn't start is as it was started.
 
+- **The owner's first sitting (2026-12-19).** `code` by hand for the first
+  time, qwen2.5-coder:7b on Ollama, a throwaway repository of three
+  functions and their tests, two tasks. Not a measure: what a first user
+  meets.
+  - An Enter typed before `allow?` answered it: pressed while the model
+    thought, or left by the pasted task, it sat in the terminal and was
+    read as no before the diff was read. What was typed before the question
+    is now dropped (`typed_ahead`, termios; not on Windows).
+  - "done   The task is done." came after the only edit was said no to,
+    the model's own word. Code's `result` line now follows it: what the
+    task changed, or that nothing did. It doesn't yet say whether the
+    tests pass.
+  - "add a function smallest(items)...": twice the model renamed `largest`
+    to `smallest`, body and docstring unchanged. Said no, it was Done at
+    once, though it is told "Done, or another way".
+  - "add a test for by_category with an empty list": `look` found no place,
+    though `by_category` is in both files: the kernel serves a passage
+    holding `HOLD` of the bite's words, and the task's prose words aren't
+    in the code. A search that finds nothing is now asked again by the
+    task's code names alone (`code_names`: snake_case, a call, a dotted
+    name, camelCase). The model globbed `src/` alone,
+    never `tests/`, and put `return {}` above the docstring. Allowed, the
+    tests failed; the mend tried 21 one-token and one-statement changes,
+    none on the line just added, though the edit just allowed is the
+    plainest suspect. Now the mend tries the lines an edit just wrote first
+    (`near`), and when no mend passes and the tests passed on the file as
+    it was, putting the edit back is asked as its own question (`undo`);
+    after the mends, since a near miss is a mend's to keep. An `edit` then
+    ended with no diff and no `allow?`, and nothing said why; an action
+    turned away before you are asked is now said to you (`not`), not to the
+    model alone. Which refusal it was isn't known: a sitting keeps no record
+    of what the model was told. The model's Done said the function "now correctly
+    returns an empty dictionary for an empty list"; it returned one for
+    every list. Handed to fix, 3 of 3 runs passed by taking out
+    `return {}` and the docstring with it (the tests don't see a
+    docstring), allowed, and kept as fix row 8. The sitting ended "every
+    test asked for passes": no test was added, and the only change left
+    was the lost docstring.
+  - The hooks line ("not sealed by you: hook-guard, ...") is the first thing
+    a new user reads after `read`, and reads like an error.
+
 ## `fix`
 
 - **Python only.** Trails, `edits`, `swaps` and the tests are Python's.

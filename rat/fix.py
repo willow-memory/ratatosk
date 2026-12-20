@@ -850,6 +850,7 @@ class Fix:
         self.limit: int | None = None  # hook-checks' limit, once the tests hung
         self.hung = False  # whether the tests hung before any try
         self.ended = 0.0  # the slowest run of the tests that ended, once they hung
+        self.near: set[str] = set()  # lines an edit just wrote, stripped: tried first
         self.graph: dict | None = None  # call-graph's, till a fix is written
         # the tries that failed, kept on the seat so a sitting's every fix shares them
         self.tried_before: dict = getattr(s, "tried_before", None)
@@ -1208,6 +1209,15 @@ class Fix:
             self.s.say("  loose  it leaves " + ", ".join(f"`{n}`" for n in gone)
                        + " set and never read, which the tests don't notice")  # fmt: skip
 
+    def nearest(self, tries: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+        """TRIES (the line, the line changed, the code) with those on a line an
+        edit just wrote (`near`) first, each kept in its order: after an edit
+        leaves tests failing, the lines it wrote are the likeliest fault, and
+        EVERY and STATEMENTS cap how many are tried."""
+        if not self.near:
+            return list(tries)
+        return sorted(tries, key=lambda x: x[0].strip() not in self.near)
+
     def one(self, t: Target) -> bool:
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
@@ -1229,12 +1239,12 @@ class Fix:
         shapes = [(f"shape  {lb}", c) for lb, c, starter in found if starter]
         listed = {t.put(c) for _, c in kept + own + shapes}
         every = [(f"swap   `{a}` to `{b}`", c)
-                 for a, b, c in swaps(textwrap.dedent(t.source()) + "\n")
+                 for a, b, c in self.nearest(swaps(textwrap.dedent(t.source()) + "\n"))
                  if code_only and t.put(c) not in listed][:EVERY]  # fmt: skip
         listed |= {t.put(c) for _, c in every}
         stmts = [(f"edit   `{a}` to `{b}`", c)
-                 for a, b, c in (edits(textwrap.dedent(t.source()) + "\n",
-                                       attrs_of(t.p, t.line)) if code_only else [])
+                 for a, b, c in self.nearest(edits(textwrap.dedent(t.source()) + "\n",
+                                                   attrs_of(t.p, t.line)) if code_only else [])
                  if t.put(c) not in listed][:STATEMENTS]  # fmt: skip
         got: list[
             tuple[str, bool, int]
