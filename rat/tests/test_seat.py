@@ -10,7 +10,9 @@ import subprocess
 import sys
 
 import pytest
-from conftest import ROOT, rat
+import runtime
+import seat
+from conftest import ROOT, gguf, rat
 
 NET = '''RETRY_LIMIT = 3
 
@@ -908,7 +910,7 @@ def test_a_model_flipping_a_line_is_told_then_stopped(repo, server):
         "  back   src/calc.py is as the edit at step 2 left it, failing" in got.stdout
     )
     assert (
-        "stopped: the model put a file back as it was, failing, a second time"
+        "stopped: the model put a file back as an earlier edit left it, failing, twice"
         in got.stdout
     )
     assert "done" not in got.stdout.split("stopped:")[1], "DONE never asked"
@@ -1010,6 +1012,183 @@ def test_hand_no_and_mend_no_never_hand(repo, server):
         ).read_text() == "def double(x):\n    return x\n"
 
 
+def test_a_cards_header_sets_the_seat():
+    head = ("<!-- willow-model\nname: tiny\nsteps: 40\nmend lines: 5\nfix runs: 2\n"
+            "test memory: 1.5 GiB\nlicence: not in the header\n-->\n# tiny\n")  # fmt: skip
+    got, why = seat.settings_of(head)
+    assert why == ""
+    assert got == {"steps": 40, "mend lines": 5, "fix runs": 2,
+                   "test memory": int(1.5 * 1024**3)}  # fmt: skip
+    assert seat.settings_of("<!-- willow-model\nname: tiny\n-->\n") == ({}, "")
+    assert seat.settings_of("steps: 40, but no header") == ({}, "")
+    assert seat.settings_of("<!-- willow-model\ntest memory: none\n-->")[0] == {
+        "test memory": None
+    }
+    assert seat.settings_of("<!-- willow-model\nsteps: not in the header\n-->")[0] == {}
+    for bad, why in (("steps: 0", "steps, 0, isn't a whole number from 1 to 500"),
+                     ("fix runs: 12", "fix runs, 12, isn't"),
+                     ("mend lines: three", "mend lines, three, isn't"),
+                     ("test memory: lots", "test memory, lots, isn't a size")):  # fmt: skip
+        got, said = seat.settings_of(f"<!-- willow-model\n{bad}\n-->")
+        assert got == {} and why in said, said
+
+
+def test_a_capped_run_fails_on_its_own_and_none_holds_nothing():
+    import subprocess
+
+    eat = [sys.executable, "-c", "b = bytearray(600 * 1024 * 1024); print('ate')"]
+    held = subprocess.run(eat, capture_output=True, text=True, check=False,
+                          **runtime.capped(300 * 1024**2))  # fmt: skip
+    assert held.returncode != 0 and "ate" not in held.stdout
+    assert runtime.capped(None) == {} and runtime.capped(0) == {}
+    assert runtime.memory() > 0
+
+
+def carded_repo(repo, tmp_path, server, header: str):
+    """REPO's box with a model added, its card's header given HEADER, and
+    the card on the record again."""
+    w = gguf(tmp_path / "tiny.gguf")
+    box = repo.parent / "box"
+    assert (
+        rat(
+            "model", "add", "--box", box, "--weights", w, "--runs", server.url
+        ).returncode
+        == 0
+    )
+    card = runtime.card_of(box, w)
+    card.write_text(card.read_text().replace("-->", header + "\n-->", 1))
+    return box, w, card
+
+
+def test_the_cards_settings_run_the_seat(repo, tmp_path, server):
+    box, w, card = carded_repo(
+        repo, tmp_path, server, "steps: 2\nfix runs: 1\ntest memory: none"
+    )
+    server.replies = [act("Glob", pattern="*"), act("Read", path="src/net.py")]
+    got = code(repo, server, "wander", more=["--weights", w])
+    assert got.returncode == 2 and "isn't the card on your record" in got.stderr, (
+        "changed unseen"
+    )
+    assert rat("model", "again", "--box", box, "--weights", w).returncode == 0
+    got = code(repo, server, "wander", more=["--weights", w])
+    assert (
+        "  card   steps 2, stuck after 4, flips 2, mend lines 3, fix runs 1, test memory no limit "
+        "(tiny.gguf's card)"
+    ) in got.stdout
+    assert "stopped after 2 steps" in got.stdout
+    got = code(repo, server, "wander", more=["--weights", w, "--steps", "1"])
+    assert "  card   steps 1," in got.stdout, "--steps still wins"
+
+
+def test_a_card_that_sets_a_bad_value_runs_nothing(repo, tmp_path, server):
+    box, w, card = carded_repo(repo, tmp_path, server, "steps: lots")
+    rat("model", "again", "--box", box, "--weights", w)
+    got = code(repo, server, "wander", more=["--weights", w])
+    assert got.returncode == 2 and "its steps, lots, isn't a whole number" in got.stderr
+    assert server.sent == []
+    got = code(repo, server, "wander", more=["--weights", tmp_path / "other.gguf"])
+    assert got.returncode == 2 and "other.gguf has no card" in got.stderr
+
+
+def test_with_no_card_tests_may_take_half_this_machines_memory(repo, server):
+    server.replies = [DONE]
+    got = code(repo, server, "wander")
+    half = runtime.memory() // 2 / 1024**3
+    assert (
+        f"  card   steps 25, stuck after 4, flips 2, mend lines 3, fix runs 3, test memory {half:.1f} GiB\n"
+        in got.stdout
+    )
+
+
+def test_sizes_follow_the_window():
+    assert seat.sizes(8192) == {"reply": 2048, "read": 6000, "lines": 300, "kept": 6,
+                                "first": 8, "fix reply": 1024}  # fmt: skip
+    small, big = seat.sizes(2048), seat.sizes(1_000_000)
+    assert small["reply"] == 512 and small["kept"] == 2 and small["fix reply"] == 256
+    assert big["reply"] == 8192 and big["read"] == 24000, "four times at most"
+
+
+def test_the_window_is_the_servers_and_sizes_the_reply(repo, server):
+    server.n_ctx = 4096
+    server.replies = [DONE]
+    got = code(repo, server, "wander")
+    assert "  window 4096 tokens (its server, llama.cpp's /props" in got.stdout
+    assert server.sent[0]["max_tokens"] == 1024
+
+
+def test_a_cards_context_wins_over_the_server(repo, tmp_path, server):
+    box, w, _ = carded_repo(repo, tmp_path, server, "context: 16384")
+    rat("model", "again", "--box", box, "--weights", w)
+    server.replies = [DONE]
+    got = code(repo, server, "wander", more=["--weights", w])
+    assert "  window 16384 tokens (its card): replies up to 4096" in got.stdout
+    assert server.sent[0]["max_tokens"] == 4096
+
+
+def test_steps_kept_whole_are_as_many_as_the_window_holds(repo, server):
+    server.n_ctx = 8192
+    for i in range(5):
+        (repo / f"big{i}.py").write_text(
+            "".join(f"x{i}_{n} = {n}\n" for n in range(900))
+        )
+    server.replies = [act("Read", path=f"big{i}.py") for i in range(5)] + [DONE]
+    got = code(repo, server, "read them all")
+    assert got.returncode == 0, got.stdout
+    last = server.sent[-1]["messages"]
+    kept = sum(1 for m in last if m["role"] == "assistant")
+    assert 0 < kept < 5, "fewer than five reads kept whole"
+    assert "Done before, a line a step" in json.dumps(last)
+
+
+def test_a_cards_stuck_after_hands_on_sooner(repo, tmp_path, server):
+    box, w, _ = carded_repo(repo, tmp_path, server, "stuck after: 2")
+    rat("model", "again", "--box", box, "--weights", w)
+    read, glob = act("Read", path="src/net.py"), act("Glob", pattern="*")
+    server.replies = [read, glob, read, glob, DONE]
+    got = code(repo, server, "wander", more=["--weights", w])
+    assert "stopped: the model asked for the same action a second time" in got.stdout
+    assert len(server.sent) == 3
+    server.replies, server.sent = [glob, glob, glob, DONE], []
+    got = code(repo, server, "wander", more=["--weights", w])
+    assert "stopped: the model gave the same reply twice running" in got.stdout
+
+
+def test_a_cards_flips_ends_a_flipping_model_sooner(repo, tmp_path, server):
+    box, w, _ = carded_repo(repo, tmp_path, server, "flips: 1")
+    rat("model", "again", "--box", box, "--weights", w)
+    (repo / "src" / "calc.py").write_text("def double(x):\n    return x\n")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_calc.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))\n"
+        "import calc\n\n\ndef test_double():\n    assert calc.double(4) == 8\n"
+    )
+
+    def to(a, b):
+        return act(
+            "Edit", path="src/calc.py", old=f"    return {a}", new=f"    return {b}"
+        )
+
+    flips = [to("x", "x - 7"), to("x - 7", "x - 9"), to("x - 9", "x - 7")]
+    server.replies = [act("Read", path="src/calc.py"), *flips, DONE]
+    got = code(repo, server, "make double double", "y", "y", "y", more=["--weights", w])
+    assert "flips 1," in got.stdout
+    assert (
+        "stopped: the model put a file back as an earlier edit left it, failing, once"
+        in got.stdout
+    )
+
+
+def test_ordinals():
+    assert [seat.nth(n) for n in (2, 4, 10, 12)] == [
+        "a second",
+        "a fourth",
+        "a tenth",
+        "a 12th",
+    ]
+    assert [seat.times(n) for n in (2, 3, 5)] == ["twice", "three times", "5 times"]
+
+
 def test_a_file_the_task_keeps_is_refused(repo, server):
     (repo / "src" / "calc.py").write_text("def double(x):\n    return x\n")
     (repo / "tests").mkdir()
@@ -1044,17 +1223,16 @@ def test_kept_reads_only_the_files_a_task_names():
 def test_a_command_past_the_memory_limit_gets_memoryerror(tmp_path):
     import tools
 
-    grow = "b = bytearray(%d); print('held')" % (tools.MEMORY + 1024**3)
-    code, out = tools.run(tmp_path, [sys.executable, "-c", grow])
+    cap = runtime.capped(300 * 1024**2)
+    grow = "b = bytearray(%d); print('held')" % (600 * 1024**2)
+    code, out = tools.run(tmp_path, [sys.executable, "-c", grow], cap=cap)
     assert code != 0 and out.endswith("MemoryError")
-    code, out = tools.run(tmp_path, [sys.executable, "-c", "b = bytearray(10**6); print('held')"])  # fmt: skip
+    code, out = tools.run(tmp_path, [sys.executable, "-c", "b = bytearray(10**6); print('held')"], cap=cap)  # fmt: skip
     assert (code, out) == (0, "held")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="no resource module")
 def test_tests_that_grow_past_the_limit_fail_in_the_checks(repo, server):
-    import tools
-
     (repo / "src" / "calc.py").write_text("def double(x):\n    return x\n")
     (repo / "tests").mkdir()
     (repo / "tests" / "test_calc.py").write_text(
@@ -1063,7 +1241,7 @@ def test_tests_that_grow_past_the_limit_fail_in_the_checks(repo, server):
         "import calc\n\n\ndef test_double():\n    assert calc.double(4) == 8\n"
     )
     wild = act("Edit", path="src/calc.py", old="    return x",
-               new=f"    return len(bytearray({tools.MEMORY + 1024**3})) and x * 2")  # fmt: skip
+               new=f"    return len(bytearray({runtime.memory() // 2 + 1024**3})) and x * 2")  # fmt: skip
     server.replies = [act("Read", path="src/calc.py"), wild, DONE]
     got = code(repo, server, "make double double its argument", "y", "n")
     assert "MemoryError" in told(server, 2), got.stdout

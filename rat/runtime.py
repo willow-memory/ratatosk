@@ -92,7 +92,11 @@ model    `add` keeps a weights file's card beside the box (Willow's
          the card's hash on your record (model-card), so a model can't
          change unseen: the one way a file comes to run in this program.
          `--runs URL` says the server on this machine that serves that
-         file, for a model a server runs. `models` lists them.
+         file, for a model a server runs. `again` puts the card back on
+         your record once you've changed it (what the model's header sets
+         for `code` and `fix`: steps, stuck after, flips, mend lines, fix runs,
+         test memory).
+         `models` lists them.
 same-way your questions (BOX.rat/questions.txt, one a line, or
          `--questions`) asked of a model on this machine N times, the same
          way, and how often its answer flips (Willow's same-way). Nothing
@@ -184,6 +188,34 @@ def willow(
         [python or sys.executable, "-c", LAUNCH, str(root / script), *map(str, args)],
         capture_output=True, text=True, encoding="utf-8", check=False, **run,
     )  # fmt: skip
+
+
+def capped(limit: int | None) -> dict:
+    """subprocess.run's arguments that hold a run, and what it starts, to
+    LIMIT bytes of memory (the address space): a test a model's edit made
+    eat memory fails on its own, and the model server beside it lives.
+    None, or a system with no such limit (Windows), holds nothing."""
+    if not limit:
+        return {}
+    try:
+        import resource
+    except ImportError:
+        return {}
+
+    def hold():
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
+    return {"preexec_fn": hold}
+
+
+def memory() -> int:
+    """This machine's memory in bytes, or 0 when it can't be read."""
+    try:
+        import os
+
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (ValueError, OSError, AttributeError):
+        return 0
 
 
 def refuse(why: str) -> int:
@@ -667,10 +699,15 @@ def model(argv: list[str]) -> int:
     o = (
         options(argv[1:], {"--box", "--weights", "--runs"})
         if argv[:1] == ["add"]
+        else options(argv[1:], {"--box", "--weights"})
+        if argv[:1] == ["again"]
         else None
     )
     if o is None or not {"--box", "--weights"} <= set(o):
-        return refuse("model add --box BOX --weights FILE [--runs URL]")
+        return refuse("model add --box BOX --weights FILE [--runs URL] | "
+                      "model again --box BOX --weights FILE")  # fmt: skip
+    if argv[0] == "again":
+        return again(Path(o["--box"]).resolve(), Path(o["--weights"]).resolve())
     if "--runs" in o and not on_this_machine(o["--runs"]):
         return refuse(
             f"{o['--runs']} is not on this machine; rat runs no model elsewhere"
@@ -704,6 +741,22 @@ def model(argv: list[str]) -> int:
     sys.stderr.write(got.stderr)
     if got.returncode != ALIVE:  # a card not on the record is no card: none is kept
         card.unlink()
+    return got.returncode
+
+
+def again(box: Path, weights: Path) -> int:
+    """A card you changed, on your record again (model-card's new row,
+    replacing the last), so what it now says is what runs."""
+    card = card_of(box, weights)
+    if not card.is_file():
+        return refuse(f"{weights.name} has no card: model add makes one")
+    try:
+        root = pinned_root()
+    except ValueError as e:
+        return refuse(f"the Willow pin doesn't hold, so nothing was added: {e}")
+    got = willow(MODEL_CARD, "add", "--box", box, "--from", card, root=root)
+    sys.stdout.write(got.stdout)
+    sys.stderr.write(got.stderr)
     return got.returncode
 
 

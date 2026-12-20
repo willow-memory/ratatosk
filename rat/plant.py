@@ -71,7 +71,11 @@ import time
 import tokenize
 from pathlib import Path
 
-import tools  # a plant's tests, and rat fix on it, are held to tools.MEMORY
+import runtime
+
+#: a plant's tests, and rat fix on it, are held to half this machine's memory,
+#: as a seat with no card holds its tests
+HELD = runtime.capped(runtime.memory() // 2 or None)
 
 HERE = Path(__file__).resolve().parent
 MODULES = ("base64", "calendar", "colorsys", "fractions", "getopt", "graphlib",
@@ -333,7 +337,7 @@ def tests_pass(repo: Path, module: str, python: str) -> tuple[bool, str]:
         got = subprocess.run(
             [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"test/test_{module}.py"],
             cwd=repo, capture_output=True, text=True, timeout=120, check=False,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, **tools.held(),
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, **HELD,
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return False, "timed out"
@@ -488,7 +492,7 @@ def run(o: dict) -> int:
                 [*rt, "fix", "--box", work / "box", "--to", work / "repo", "--python", python,
                  *asked, f"test/test_{p['module']}.py"],
                 input="y\n" * 12, capture_output=True, text=True, timeout=1800, check=False,
-                **tools.held(),
+                **HELD,
             )  # fmt: skip
             out = got.stdout
         except subprocess.TimeoutExpired:

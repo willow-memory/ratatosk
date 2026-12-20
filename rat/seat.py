@@ -4,7 +4,7 @@ Python 3.9+.
 
     python runtime.py code --box BOX --url URL --model NAME [--to REPO] [--steps N]
                            [--python PY] [--plan yes [--plan-url URL] [--plan-model NAME]]
-                           [--mend no] [--hand no]
+                           [--mend no] [--hand no] [--weights FILE]
 
 The box is one `start --mirror REPO` made: it reads a mirror of the
 repository kept beside it, brought current at each task (each file rat
@@ -59,9 +59,24 @@ What the pile does, so the model doesn't have to:
 - **A loop is turned before it is ended.** A file asked for again
   unchanged, or the same reply twice running, and the next reply's grammar
   leaves that tool out, said. The same reply three times running, or the
-  same action a fourth time in a task, ends the task, said. So does a
-  file put back a second time as an earlier edit left it, failing (a
-  model flipping a line between two tries); the first time is said.
+  same action a fourth time in a task, ends the task, said (the card's
+  `stuck after` moves the fourth: a model that rarely loops can be given
+  longer, one that loops early handed on sooner). So does a file put back
+  a second time as an earlier edit left it, failing (a model flipping a
+  line between two tries); the first time is said.
+
+**The model's card sets what is the model's.** With `--weights FILE`, the
+card `model add` keeps for that file (held to its row on your record by
+model-card, so it can't change unseen) may set, in its header, what a
+bigger or smaller model wants: `steps` (25), `stuck after` (4: the same
+action asked this many times ends the task, and the same reply this many
+times running, three at most), `flips` (2: a file put back this many
+times as an earlier edit left it, failing, ends the task), `mend lines`
+(3: the edit the
+mend takes on), `fix runs` (3: the model's runs when a stuck sitting hands
+its tests to fix) and `test memory` (half this machine's: what a run of the
+tests may take, so a test a bad edit made eat memory fails, not the model
+server beside it; `none` for no limit). `--steps` still wins.
 
 With `--plan yes`, before any change the task's places are found by code,
 as the Forge finds them (each function, class and constant its words name,
@@ -113,6 +128,13 @@ SMALL = 3
 FLIPS = 2
 #: the model's runs at each task when a stuck sitting hands its tests to fix
 RUNS = 3
+#: what a model's card may set for the seat: (least, most) of each number
+SETTINGS = {"steps": (1, 500), "stuck after": (2, 20), "mend lines": (0, 100),
+            "fix runs": (1, 9), "flips": (1, 20),
+            "context": (512, 10_000_000)}  # fmt: skip
+NOT_THERE = "not in the header"  # weights-card's word for a value it lacks
+SIZE = re.compile(r"(\d+(?:\.\d+)?)\s*(KiB|MiB|GiB|KB|MB|GB)", re.I)
+UNIT = {"k": 1024, "m": 1024**2, "g": 1024**3}
 
 
 def hook_file(name: str) -> str:
@@ -138,6 +160,22 @@ SHOWN = 3
 HOOK_CHECKS = "adapters/stdlib/hook-checks/hook_checks.py"
 #: the longest reply asked for
 MOST = 2048
+#: the window, in tokens, the sizes here were set for; a model's own window
+#: scales them (at a quarter of it to four times it)
+BASE = 8192
+WINDOW = "adapters/stdlib/model-window/model_window.py"
+
+
+def sizes(window: int) -> dict:
+    """What the model is sent and asked for, at WINDOW tokens: its reply,
+    a read or a command's output (characters and lines), the steps kept
+    whole, the first look's passages, and a fix's reply."""
+    s = min(4.0, max(0.25, window / BASE))
+    return {"reply": int(MOST * s), "read": int(tools.MOST * s),
+            "lines": max(40, int(tools.LINES * s)), "kept": max(2, round(KEPT * s)),
+            "first": max(2, round(FIRST * s)), "fix reply": max(256, int(1024 * s))}  # fmt: skip
+
+
 #: how long a seat waits for a server that stopped answering (serve restarts
 #: one the machine killed; the 7B takes about a minute to load)
 BACK = 300
@@ -292,9 +330,9 @@ def formats(only: tuple = TOOLS) -> list[dict]:
     ]  # fmt: skip
 
 
-def post(url: str, model: str, chat: list[dict], fmt: dict) -> str:
+def post(url: str, model: str, chat: list[dict], fmt: dict, most: int = MOST) -> str:
     body = {"model": model, "messages": chat, "temperature": 0, "seed": 0,
-            "max_tokens": MOST, **({"response_format": fmt} if fmt else {})}  # fmt: skip
+            "max_tokens": most, **({"response_format": fmt} if fmt else {})}  # fmt: skip
     req = urllib.request.Request(
         url.rstrip("/") + "/chat/completions",
         data=json.dumps(body).encode("utf-8"),
@@ -353,7 +391,8 @@ class Seat:
     and where the person's answers come from (`answer`, input by default)."""
 
     def __init__(self, repo, box, root, url, model, steps=25, answer=input, say=print,
-                 python="", plan=False, mends=True, hands=True):  # fmt: skip
+                 python="", plan=False, mends=True, hands=True, small=SMALL, runs=RUNS,
+                 memory=None, window=None, stuck=4, flips=FLIPS):  # fmt: skip
         import runtime
 
         self.rt, self.repo, self.box, self.root = runtime, Path(repo).resolve(), Path(box).resolve(), root  # fmt: skip
@@ -380,6 +419,16 @@ class Seat:
         self.mend = False  # whether code mended what the last edit left failing
         self.mends = mends  # whether code tries to mend a small edit's failure
         self.hands = hands and mends  # whether a stuck model hands its tests to fix
+        self.small, self.runs = small, runs  # the mend's edit, and fix's runs, at most
+        self.memory = (
+            memory  # what a run of the tests may take, in bytes; None: no limit
+        )
+        self.cap = runtime.capped(memory)  # subprocess.run's arguments that hold it
+        self.stuck = stuck  # the same action asked this many times ends the task
+        self.flip_limit = flips  # a file put back failing this many times ends the task
+        self.window = window or BASE  # the model's window, in tokens
+        self.sizes = sizes(self.window)
+        self.weight = runtime.load(root, WINDOW, "willow_model_window").weight
         self.reread = False  # the last Read was of lines the model already has
         self.stats: dict = {}  # each pinned file's (size, mtime, inode) and if it held
         self.pins: dict | None = None  # the hooks' pins you sealed, read once
@@ -407,7 +456,8 @@ class Seat:
                 "Nothing in the repository holds those words. Try other words, or Glob."
             )
         return "\n\n".join(
-            f"{s['where']}\n{tools.clip(s['text'], 600)}" for s in served[:FIRST]
+            f"{s['where']}\n{tools.clip(s['text'], 600)}"
+            for s in served[: self.sizes["first"]]
         )
 
     def look(self, task: str) -> str:
@@ -431,7 +481,14 @@ class Seat:
         for p in named[:SHOWN]:
             rel = p.relative_to(self.repo).as_posix()
             got = self.rt.willow(
-                HOOK_CHECKS, "check", "--repo", self.repo, *py, rel, root=self.root
+                HOOK_CHECKS,
+                "check",
+                "--repo",
+                self.repo,
+                *py,
+                rel,
+                root=self.root,
+                **self.cap,
             )
             said = self.shown(got.stdout.strip())
             if not said:
@@ -468,7 +525,14 @@ class Seat:
                 done.add(m)
                 mrel = m.relative_to(self.repo).as_posix()
                 got = self.rt.willow(
-                    HOOK_CHECKS, "check", "--repo", self.repo, *py, mrel, root=self.root
+                    HOOK_CHECKS,
+                    "check",
+                    "--repo",
+                    self.repo,
+                    *py,
+                    mrel,
+                    root=self.root,
+                    **self.cap,
                 )
                 said = self.shown(got.stdout.strip())
                 if got.returncode == 42 and said:
@@ -554,10 +618,9 @@ class Seat:
             "cwd": str(self.repo),
             **call,
         }
-        # hook-checks runs the tests: they, and it, are held to tools.MEMORY
-        held = tools.held() if name == "hook-checks" else {}
+        cap = self.cap if name == "hook-checks" else {}  # the one hook that runs tests
         got = self.rt.willow(
-            script, "run", *args, root=self.root, input=json.dumps(doc), **held
+            script, "run", *args, root=self.root, input=json.dumps(doc), **cap
         )
         return got.returncode, got.stdout, got.stderr
 
@@ -626,12 +689,12 @@ class Seat:
         one-statement change, each tested. One that passes waits on your
         `y` like any change, and the model is told what code changed; only
         when none passes is the failure handed back as it was. Only after a
-        small edit (SMALL lines or fewer changed, BEFORE to AFTER): a near
+        small edit (self.small lines or fewer changed, BEFORE to AFTER): a near
         miss is what one token mends, and a function written whole isn't."""
         self.mend = False
         if (
             not (words and self.failed and self.mends)
-            or lines_changed(before, after) > SMALL
+            or lines_changed(before, after) > self.small
         ):
             return words
         import fix  # fix imports this module
@@ -685,7 +748,7 @@ class Seat:
         """A model that flips a line back and forth puts the file back as an
         edit before left it, with the same tests failing: the same action
         twice it isn't, as each flip is another. The first is said; the
-        second ends the task (FLIPS), and fix takes the tests."""
+        second ends the task (the card's `flips`, FLIPS), and fix takes the tests."""
         if not self.failed or not p.is_file():
             return ""
         key = (str(p), hashlib.sha256(p.read_bytes()).hexdigest())
@@ -770,7 +833,7 @@ class Seat:
                 now is not None
                 and last
                 and last[0] == now
-                and self.step - last[1] < KEPT
+                and self.step - last[1] < self.sizes["kept"]
             ):
                 self.reread = True
                 return (f"You read {a['path']} from line {start} a step or two ago, and it "
@@ -780,7 +843,9 @@ class Seat:
                 return blocked
             if now is not None:
                 self.seen_reads[(str(p), start)] = (now, self.step)
-            return tools.read(repo, a["path"], start)
+            return tools.read(
+                repo, a["path"], start, self.sizes["lines"], self.sizes["read"]
+            )
         if t == "Edit":
             given = {
                 "file_path": str(p),
@@ -852,7 +917,7 @@ class Seat:
                 return blocked
             if not self.allowed(f"  $ {a['command']}"):
                 return "The person said no to this command. Don't run it again; Done, or another way."
-            code, out = tools.run(repo, argv)
+            code, out = tools.run(repo, argv, self.sizes["read"], self.cap)
             self.ran += 1
             self.rt.keep_mirror(self.box, self.repo)  # a command may change any file
             self.hook("hook-errors", "PostToolUse",
@@ -867,7 +932,7 @@ class Seat:
         for i, fmt in enumerate(formats(only)[self.fmt :], self.fmt):
             try:
                 try:
-                    reply = post(self.url, self.model, chat, fmt)
+                    reply = post(self.url, self.model, chat, fmt, self.sizes["reply"])
                 except urllib.error.HTTPError:
                     raise
                 except (urllib.error.URLError, ConnectionError) as e:
@@ -879,7 +944,7 @@ class Seat:
                     self.say(
                         "  the server answers again; the same question asked again"
                     )
-                    reply = post(self.url, self.model, chat, fmt)
+                    reply = post(self.url, self.model, chat, fmt, self.sizes["reply"])
                 self.fmt = i
                 return reply
             except urllib.error.HTTPError as e:
@@ -916,7 +981,18 @@ class Seat:
     def chat(self, task: str, steps: list[tuple[str, str, str]]) -> list[dict]:
         """What the model is sent: the rule, the task with where the kernel
         found its words (never as a step of the model's own, which a small
-        model copies), then its steps, the older a line each."""
+        model copies), then its steps, the older a line each: as many kept
+        whole as the window holds, with room for the reply (model-window's
+        weight, which counts high), never a step cut."""
+        for k in range(self.sizes["kept"], 0, -1):
+            out = self.chat_of(task, steps, k)
+            if self.weight(out) + self.sizes["reply"] <= self.window:
+                break
+        return out
+
+    def chat_of(
+        self, task: str, steps: list[tuple[str, str, str]], k: int
+    ) -> list[dict]:
         opening = f"{task}\n\n{self.first}"
         if self.the_plan:
             opening += f"\n\nThe plan, which the person allowed:\n{self.the_plan}"
@@ -924,7 +1000,7 @@ class Seat:
             {"role": "system", "content": RULE},
             {"role": "user", "content": opening},
         ]
-        old, kept = steps[:-KEPT] if len(steps) > KEPT else [], steps[-KEPT:]
+        old, kept = steps[:-k] if len(steps) > k else [], steps[-k:]
         if old:
             out.append({"role": "user", "content": "Done before, a line a step:\n"
                         + "\n".join(f"{line} → {seen.splitlines()[0][:80] if seen else ''}"
@@ -972,8 +1048,10 @@ class Seat:
                 )
                 return 42
             same = same + 1 if steps and steps[-1][0] == reply else 1
-            if same >= 3:
-                return self.handed("the model gave the same reply three times running")
+            if same >= min(3, self.stuck):
+                return self.handed(
+                    f"the model gave the same reply {times(same)} running"
+                )
             act = action_of(reply)
             if act is None:
                 seen = tools.problem("That reply wasn't one action.",
@@ -989,8 +1067,10 @@ class Seat:
                 {k: v for k, v in act.items() if k != "why"}, sort_keys=True
             )
             asked[key] = asked.get(key, 0) + 1
-            if asked[key] > 3:  # the hooks have had their word on the third
-                return self.handed("the model asked for the same action a fourth time")
+            if asked[key] >= self.stuck:  # the hooks have had their word on the third
+                return self.handed(
+                    f"the model asked for the same action {nth(asked[key])} time"
+                )
             self.say(f"  {line_of(act)}")
             self.reread, self.asked = False, False
             seen = self.shown(self.act(act))
@@ -1000,9 +1080,10 @@ class Seat:
                     f"  not    {tools.clip(seen.splitlines()[0] if seen else '', 160)}"
                 )
             steps.append((reply, line_of(act), seen))
-            if self.flips >= FLIPS:
+            if self.flips >= self.flip_limit:
                 return self.handed(
-                    "the model put a file back as it was, failing, a second time"
+                    "the model put a file back as an earlier edit left it, failing, "
+                    + {1: "once"}.get(self.flip_limit, times(self.flip_limit))
                 )
             # a loop starting: a file asked for again unchanged, or the same
             # reply twice running; the next reply can't be that tool
@@ -1044,7 +1125,7 @@ class Seat:
             return 0 if quiet else 42
         import fix  # fix imports this module
 
-        f = fix.Fix(self, RUNS, tests)
+        f = fix.Fix(self, self.runs, tests)
         n, _ = f.failing()
         if not n:
             return 0
@@ -1127,6 +1208,91 @@ def imported(repo: Path, p: Path) -> list[Path]:
     return out
 
 
+def settings_of(text: str) -> tuple[dict, str]:
+    """(what a model's card sets for the seat, why it can't be read): each
+    of SETTINGS a whole number in its bounds, and `test memory` a size
+    (`2 GiB`, `512 MiB`) or `none`. A key the header doesn't have, or has
+    as weights-card's "not in the header", is left to rat."""
+    _, marker, rest = text.partition("<!-- willow-model")
+    head, end, _ = rest.partition("-->")
+    fields = {}
+    for line in head.splitlines() if marker and end else []:
+        key, sep, value = line.partition(":")
+        if sep and value.strip() and value.strip() != NOT_THERE:
+            fields[key.strip()] = value.strip()
+    out: dict = {}
+    for key, (least, most) in SETTINGS.items():
+        if key not in fields:
+            continue
+        v = fields[key]
+        if not v.isdigit() or not least <= int(v) <= most:
+            return {}, f"its {key}, {v}, isn't a whole number from {least} to {most}"
+        out[key] = int(v)
+    if "test memory" in fields:
+        v = fields["test memory"]
+        m = SIZE.fullmatch(v)
+        if v.lower() == "none":
+            out["test memory"] = None
+        elif m and float(m.group(1)) > 0:
+            out["test memory"] = int(float(m.group(1)) * UNIT[m.group(2)[0].lower()])
+        else:
+            return {}, f"its test memory, {v}, isn't a size like 2 GiB, or none"
+    return out, ""
+
+
+def carded(box: Path, weights: str, root: Path) -> tuple[dict, str]:
+    """(what WEIGHTS' card sets, why it can't be used): the card `model add`
+    kept beside BOX, held to its row on the record first."""
+    import runtime
+
+    card = runtime.card_of(box, Path(weights).resolve())
+    if not card.is_file():
+        return {}, (f"{Path(weights).name} has no card: model add --box BOX "
+                    f"--weights {weights} makes one")  # fmt: skip
+    got = runtime.willow(runtime.MODEL_CARD, "check", "--box", box, "--from", card, root=root)  # fmt: skip
+    if got.returncode != 0:
+        said = (
+            got.stdout.strip() or got.stderr.strip() or "it didn't check"
+        ).splitlines()[0]
+        return {}, f"{card.name} isn't the card on your record ({said}), so nothing ran"
+    got, why = settings_of(card.read_text(encoding="utf-8"))
+    return got, (f"{card.name}: {why}" if why else "")
+
+
+def window_of(root: Path, url: str, model: str, card: dict) -> tuple[int | None, str]:
+    """(the model's window in tokens, where it was read): the card's
+    `context`, else the model's own server (Willow's model-window); None
+    when neither says."""
+    import runtime
+
+    if "context" in card:
+        return card["context"], "its card"
+    try:
+        n, where = runtime.load(root, WINDOW, "willow_model_window").window(url, model)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, "its server didn't say"
+    return n, (f"its server, {where}" if n else f"its server didn't say: {where}")
+
+
+def said_settings(s: Seat, whose: str, where: str) -> str:
+    mem = "no limit" if not s.memory else f"{s.memory / 1024**3:.1f} GiB"
+    return (f"  card   steps {s.steps}, stuck after {s.stuck}, flips {s.flip_limit}, "
+            f"mend lines {s.small}, fix runs {s.runs}, "
+            f"test memory {mem}{whose}\n"
+            f"  window {s.window} tokens ({where}): replies up to {s.sizes['reply']}, "
+            f"{s.sizes['kept']} steps kept whole, reads up to {s.sizes['read']:,} characters")  # fmt: skip
+
+
+def times(n: int) -> str:
+    return {2: "twice", 3: "three times"}.get(n, f"{n} times")
+
+
+def nth(n: int) -> str:
+    words = ("a second", "a third", "a fourth", "a fifth", "a sixth", "a seventh",
+             "an eighth", "a ninth", "a tenth")  # fmt: skip
+    return words[n - 2] if 2 <= n <= 10 else f"a {n}th"
+
+
 def lines_changed(before: str, after: str) -> int:
     """How many lines an edit took out or put in, the larger."""
     d = list(difflib.ndiff(before.splitlines(), after.splitlines()))
@@ -1187,10 +1353,11 @@ def main(argv: list[str]) -> int:
 
     o = runtime.options(
         argv, {"--box", "--url", "--model", "--to", "--steps", "--python", "--plan",
-               "--plan-url", "--plan-model", "--mend", "--hand"},
+               "--plan-url", "--plan-model", "--mend", "--hand", "--weights"},
     )  # fmt: skip
     usage = ("code --box BOX --url URL --model NAME [--to REPO] [--steps N] [--python PY] "
-             "[--plan yes] [--plan-url URL] [--plan-model NAME] [--mend no] [--hand no]")  # fmt: skip
+             "[--plan yes] [--plan-url URL] [--plan-model NAME] [--mend no] [--hand no] "
+             "[--weights FILE]")  # fmt: skip
     if (
         o is None
         or not {"--box", "--url", "--model"} <= set(o)
@@ -1226,7 +1393,20 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return runtime.PIN_FAILED
-    seat = Seat(repo, box, root, o["--url"], o["--model"], int(o.get("--steps", "25")),
+    card, why = carded(box, o["--weights"], root) if "--weights" in o else ({}, "")
+    if why:
+        return runtime.refuse(why)
+    steps = int(o["--steps"]) if "--steps" in o else card.get("steps", 25)
+    window, where = window_of(root, o["--url"], o["--model"], card)
+    if window is None:
+        where = f"{where}; {BASE} taken"  # what the sizes here were set for
+    seat = Seat(repo, box, root, o["--url"], o["--model"], steps,
                 python=o.get("--python", ""), plan=plan, mends="--mend" not in o,
-                hands="--hand" not in o)  # fmt: skip
+                hands="--hand" not in o, small=card.get("mend lines", SMALL),
+                stuck=card.get("stuck after", 4), flips=card.get("flips", FLIPS),
+                runs=card.get("fix runs", RUNS),
+                memory=card.get("test memory", runtime.memory() // 2 or None),
+                window=window)  # fmt: skip
+    whose = f" ({Path(o['--weights']).name}'s card)" if card else ""
+    seat.say(said_settings(seat, whose, where))
     return seat.sit()

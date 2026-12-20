@@ -999,7 +999,7 @@ def test_a_test_that_never_ends_fails_and_says_where_it_is_stuck(tmp_path, monke
     )
     monkeypatch.setattr(fix, "STUCK", 2)
     f = fix.Fix.__new__(fix.Fix)
-    f.s = SimpleNamespace(python=sys.executable, repo=r, say=print)
+    f.s = SimpleNamespace(python=sys.executable, repo=r, say=print, cap={})
     f.tests = ["test_spin.py"]
     f.hung, f.ended, f.limit = False, 0.0, None
     f.checks = lambda rel: (

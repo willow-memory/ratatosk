@@ -173,13 +173,13 @@ CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
 
 
-def post(url: str, model: str, text: str, run: int) -> str:
+def post(url: str, model: str, text: str, run: int, most: int = 1024) -> str:
     """One new chat: TEXT, and the reply. Run 0 at temperature 0; the rest
     at 0.7, each with its own seed."""
     import json
 
     body = {"model": model, "messages": [{"role": "user", "content": text}],
-            "temperature": 0 if run == 0 else 0.7, "seed": run, "max_tokens": 1024}  # fmt: skip
+            "temperature": 0 if run == 0 else 0.7, "seed": run, "max_tokens": most}  # fmt: skip
     req = urllib.request.Request(url.rstrip("/") + "/chat/completions",
                                  data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})  # fmt: skip
@@ -840,7 +840,8 @@ class Fix:
         # in order when no run of a rung fixes a task; a server at the seat's
         # URL, unless given
         self.rungs = rungs if rungs is not None else [
-            (s.model, lambda text, run: post(s.url, s.model, text, run), runs)
+            (s.model, lambda text, run: post(s.url, s.model, text, run, s.sizes["fix reply"]),
+             runs)  # fmt: skip
         ]  # fmt: skip
         self.base: set[str] = set()
         self.bases: dict[
@@ -868,7 +869,7 @@ class Fix:
         ids = [a for i in first or [] for a in ("--first", i)]
         began = time.monotonic()
         got = self.s.rt.willow(HOOK_CHECKS, "check", "--repo", self.s.repo, *py, *lim, *ids,
-                               rel, root=self.s.root)  # fmt: skip
+                               rel, root=self.s.root, **self.s.cap)  # fmt: skip
         if self.hung and HUNG not in got.stdout:
             self.ended = max(self.ended, time.monotonic() - began)
             limit = min(HUNG_LIMIT, max(HUNG_FLOOR, math.ceil(TIMES * self.ended)))
@@ -927,7 +928,7 @@ class Fix:
                "-p", "no:cacheprovider", "-o", f"faulthandler_timeout={STUCK}", rel]  # fmt: skip
         try:
             got = subprocess.run(cmd, cwd=self.s.repo, capture_output=True, text=True,
-                                 timeout=STUCK + 10, check=False, **tools.held())  # fmt: skip
+                                 timeout=STUCK + 10, check=False, **self.s.cap)  # fmt: skip
             out = got.stdout + got.stderr
         except subprocess.TimeoutExpired as e:
             out = "".join(
@@ -1349,7 +1350,7 @@ class Fix:
             return []
         py = ["--python", self.s.python] if self.s.python else []
         got = self.s.rt.willow(SUSPECTS, "--repo", self.s.repo, *py, "--json", "--most", str(SWEEP),
-                               *self.tests, root=self.s.root)  # fmt: skip
+                               *self.tests, root=self.s.root, **self.s.cap)  # fmt: skip
         if got.returncode == 2:
             self.s.say(f"  suspects {got.stderr.strip()}")
         if got.returncode != 0:
@@ -1551,8 +1552,9 @@ def main(argv: list[str]) -> int:
     import runtime
 
     usage = ("fix --box BOX [--url URL --model NAME] [--layered MODEL --layers DIR "
-             "--layered-python PY] [--to REPO] [--python PY] [--runs N] [--model-only] [TEST ...]"
-             " | fix --box BOX --code-only [--to REPO] [--python PY] [TEST ...]")  # fmt: skip
+             "--layered-python PY] [--to REPO] [--python PY] [--runs N] [--weights FILE] "
+             "[--model-only] [TEST ...]"
+             " | fix --box BOX --code-only [--to REPO] [--python PY] [--weights FILE] [TEST ...]")  # fmt: skip
     opts, tests, model_only, code_only = [], [], False, False
     it = iter(argv)
     for a in it:
@@ -1565,7 +1567,7 @@ def main(argv: list[str]) -> int:
         else:
             tests.append(a)
     o = runtime.options(opts, {"--box", "--url", "--model", "--to", "--python", "--runs",
-                               "--layered", "--layers", "--layered-python"})  # fmt: skip
+                               "--layered", "--layers", "--layered-python", "--weights"})  # fmt: skip
     served = {"--url", "--model"}
     layered = {"--layered", "--layers", "--layered-python"}
     if o is None or "--box" not in o or "" in o.values():
@@ -1607,10 +1609,17 @@ def main(argv: list[str]) -> int:
         return runtime.PIN_FAILED
     if not tests:
         tests = seat.test_files(repo)
-    runs, rungs = int(o.get("--runs", "3")), []
+    card, why = seat.carded(box, o["--weights"], root) if "--weights" in o else ({}, "")
+    if why:
+        return runtime.refuse(why)
+    memory = card.get("test memory", runtime.memory() // 2 or None)
+    runs, rungs = int(o.get("--runs", card.get("fix runs", 3))), []
+    most = [1024]  # a fix's reply, once the window is read
     if "--url" in o:
         url, name = o["--url"], o["--model"]
-        rungs.append((name, lambda text, run: post(url, name, text, run), runs))
+        rungs.append(
+            (name, lambda text, run: post(url, name, text, run, most[0]), runs)
+        )
     if "--layered" in o:
         model, layers = Path(o["--layered"]).resolve(), Path(o["--layers"]).resolve()
         ask = Layered(o["--layered-python"], root, model, layers)
@@ -1619,10 +1628,13 @@ def main(argv: list[str]) -> int:
             print("  layered answers greedily, so one run, not "
                   f"{runs}: the rest would be the same")  # fmt: skip
     if code_only:
-        s = seat.Seat(
-            repo, box, root, "no model", "code only", python=o.get("--python", "")
-        )
+        s = seat.Seat(repo, box, root, "no model", "code only",
+                      python=o.get("--python", ""), memory=memory)  # fmt: skip
         return Fix(s, 0, tests, False, []).go()
     where = o.get("--url") or f"{Path(o['--layers']).name}, a layer at a time"
-    s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""))
+    window = (seat.window_of(root, o["--url"], o["--model"], card)[0]
+              if "--url" in o else card.get("context"))  # fmt: skip
+    s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""),
+                  memory=memory, window=window)  # fmt: skip
+    most[0] = s.sizes["fix reply"]
     return Fix(s, rungs[0][2], tests, model_only, rungs).go()

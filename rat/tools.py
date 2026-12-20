@@ -24,9 +24,6 @@ MOST = 6000
 LINES = 300
 #: how long a command may run
 TIMEOUT = 120
-#: what a command, or a test rat runs, may hold: past it the program gets
-#: MemoryError, not the machine killing whatever is biggest (the model server)
-MEMORY = 3 * 1024**3
 #: the most file names one Glob lists
 NAMES = 200
 
@@ -64,7 +61,8 @@ def inside(repo: Path, path: str) -> Path | None:
     return None if rel.parts[:1] == (".git",) else p
 
 
-def read(repo: Path, path: str, start: int = 1) -> str:
+def read(repo: Path, path: str, start: int = 1, lines_most: int = LINES,
+         most: int = MOST) -> str:  # fmt: skip
     p = inside(repo, path)
     if p is None:
         return problem(f"{path!r} is not a file of this repository.",
@@ -77,13 +75,13 @@ def read(repo: Path, path: str, start: int = 1) -> str:
     start = max(
         1, start if isinstance(start, int) and not isinstance(start, bool) else 1
     )
-    shown = lines[start - 1 : start - 1 + LINES]
+    shown = lines[start - 1 : start - 1 + lines_most]
     width = len(str(start + len(shown)))
     out = "\n".join(f"{n:>{width}}\t{s}" for n, s in enumerate(shown, start))
     if start - 1 + len(shown) < len(lines):
         out += (f"\n[lines {start} to {start - 1 + len(shown)} of {len(lines)}; "
                 f"Read with from {start + len(shown)} for more]")  # fmt: skip
-    return clip(out or "(empty file)")
+    return clip(out or "(empty file)", most)
 
 
 def glob(repo: Path, pattern: str) -> str:
@@ -169,30 +167,15 @@ def argv_of(command: str) -> tuple[list[str] | None, str]:
     return argv, ""
 
 
-def capped() -> None:
-    """In the child, before it runs: its memory held to MEMORY (or the
-    hard limit already set, if lower); where there is no `resource`
-    (Windows), nothing."""
-    try:
-        import resource
-    except ImportError:
-        return
-    _, hard = resource.getrlimit(resource.RLIMIT_AS)
-    most = MEMORY if hard == resource.RLIM_INFINITY else min(MEMORY, hard)
-    resource.setrlimit(resource.RLIMIT_AS, (most, hard))
-
-
-def held() -> dict:
-    """Popen's arguments that run a child under capped, where it can."""
-    return {"preexec_fn": capped} if os.name == "posix" else {}
-
-
-def run(repo: Path, argv: list[str]) -> tuple[int, str]:
-    """(exit code, what it printed), in REPO; a timeout kills its whole group."""
+def run(
+    repo: Path, argv: list[str], most: int = MOST, cap: dict | None = None
+) -> tuple[int, str]:
+    """(exit code, what it printed), in REPO; a timeout kills its whole group.
+    CAP: Popen's arguments that hold its memory (runtime.capped)."""
     try:
         proc = subprocess.Popen(argv, cwd=repo, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                text=True, errors="replace", start_new_session=True, **held())  # fmt: skip
+                                text=True, errors="replace", start_new_session=True, **(cap or {}))  # fmt: skip
     except OSError as e:
         return 127, problem(f"{argv[0]} didn't start: {e.strerror}.")
     try:
@@ -202,7 +185,7 @@ def run(repo: Path, argv: list[str]) -> tuple[int, str]:
         proc.communicate()
         return 124, problem(f"It ran past {TIMEOUT} seconds and was stopped.",
                             "Run something shorter.")  # fmt: skip
-    return proc.returncode, clip(out.strip() or "(no output)")
+    return proc.returncode, clip(out.strip() or "(no output)", most)
 
 
 def kill(proc: subprocess.Popen) -> None:

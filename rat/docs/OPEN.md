@@ -138,7 +138,8 @@ with it. Each is a question for the owner before it is built.
   did this on the 7B until its tests ran under `ulimit -v` (2 GB, set
   outside rat). Now every test rat runs (hook-checks after an edit, fix's
   tries and its stuck run, plant.py's) and every command the model runs is
-  held to 3 GB (`tools.MEMORY`): past it the test gets MemoryError and
+  held to the card's `test memory` (half this machine's with no card;
+  plant.py's the same half): past it the test gets MemoryError and
   fails, which the model is told. Not on Windows (no `resource`). The
   7B's own server still grew past 12 GB on three long sittings and was
   killed; rat saw "no answer". That wasn't a leak (2026-12-12): its
