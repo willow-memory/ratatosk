@@ -306,3 +306,29 @@ with it. Each is a question for the owner before it is built.
   longer than any window here (131072 words, refused in about half a second,
   naming the window), sent only to a server whose /openapi.json says it is
   llama-cpp-python, and the line is gone.
+- **The owner's own notes, asked as a user would (2026-12-19).** `first`
+  on Ollama, over the owner's real folder of notes, two questions. Not a
+  measure: what a first user meets.
+  - "when did the key move into an account of its own": gemma3:4b came back
+    "unreachable (HTTPError)", though the server was up. Ollama had said
+    500, "prediction aborted, token repeat limit reached", under the
+    answer's JSON schema; openai-compatible read any HTTP error as
+    unreachable. Willow #464 says it as refused, with the status and the
+    server's own reason; rat gets it at its next pin. qwen3:4b answered
+    "during setup [1] [1]", struck. Neither could have answered: none of
+    the 3 passages served held the date, asked either way it was worded.
+    Three is the kernel's `TOP`, the owner's to change, after the privacy
+    batch.
+  - "what does the seal page button say now": qwen2.5-coder:7b answered
+    "switch it [3]" in 48.6 seconds (574 prompt tokens), and the check
+    passed it. Every word is in passage 3, which is about another page's
+    button; the page asked about says "Sign", which wasn't served. The
+    check strikes a word no passage holds; it can't see a passage's own
+    words answering another question. `first` now prints each passage an
+    answer cites under it, whole, where it is from, so the person sees it
+    before they seal. Open, the owner's question: what should happen when
+    an answer comes from the wrong passage. A rule on the words the
+    question and the passage share is ruled out: it would strike "Sign" too.
+  - "switch it" was asked twice, before and after the cited passages, and
+    each filed a proposal; both wait in rat's own box under `RAT_HOME`,
+    not the owner's record. Declining them is the owner's.
