@@ -78,6 +78,22 @@
   "seconds": 315.9
  },
  {
+  "name": "sympy__sympy-20049",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_auto_point_vel",
+   "test_auto_point_vel_multiple_point_path",
+   "test_auto_vel_dont_overwrite",
+   "test_auto_point_vel_shortest_path"
+  ],
+  "handed": false,
+  "seconds": 357.1
+ },
+ {
   "name": "sympy__sympy-20442",
   "resolved": false,
   "ended": "ended",
