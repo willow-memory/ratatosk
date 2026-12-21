@@ -1,0 +1,15 @@
+[
+ {
+  "name": "sympy__sympy-24152",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 6,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_tensor_product_expand"
+  ],
+  "handed": false,
+  "seconds": 2400.0
+ }
+]
