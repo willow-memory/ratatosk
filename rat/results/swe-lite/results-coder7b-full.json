@@ -13,6 +13,20 @@
   "seconds": 339.2
  },
  {
+  "name": "sympy__sympy-22840",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_cse_MatrixSymbol",
+   "test_multidim_c_argument_cse"
+  ],
+  "handed": false,
+  "seconds": 2400.0
+ },
+ {
   "name": "sympy__sympy-24152",
   "resolved": false,
   "ended": "timed out",
