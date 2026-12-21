@@ -11,5 +11,18 @@
   ],
   "handed": false,
   "seconds": 502.0
+ },
+ {
+  "name": "sympy__sympy-24213",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_24211"
+  ],
+  "handed": false,
+  "seconds": 597.2
  }
 ]
