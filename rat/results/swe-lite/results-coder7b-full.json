@@ -133,6 +133,22 @@
   "seconds": 160.1
  },
  {
+  "name": "sympy__sympy-21614",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 7,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_Derivative_kind",
+   "test_Add_kind",
+   "test_mul_kind",
+   "test_Symbol_kind"
+  ],
+  "handed": false,
+  "seconds": 2400.0
+ },
+ {
   "name": "sympy__sympy-22840",
   "resolved": false,
   "ended": "timed out",
