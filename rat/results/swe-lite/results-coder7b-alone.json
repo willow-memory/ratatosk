@@ -52,6 +52,19 @@
   "seconds": 360.9
  },
  {
+  "name": "sympy__sympy-13647",
+  "resolved": false,
+  "ended": "no answer",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_col_insert"
+  ],
+  "handed": false,
+  "seconds": 309.4
+ },
+ {
   "name": "sympy__sympy-13915",
   "resolved": false,
   "ended": "no answer",
