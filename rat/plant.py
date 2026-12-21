@@ -332,12 +332,18 @@ def planted(code: str, p: dict) -> str:
     return code[: p["start"]] + p["bug"] + code[p["end"] :]
 
 
-def tests_pass(repo: Path, module: str, python: str) -> tuple[bool, str]:
+def tests_pass(
+    repo: Path, module: str, python: str, held: dict | None = None
+) -> tuple[bool, str]:
+    """Whether the module's tests pass, held to HELD's memory unless HELD is
+    given: a test that grows fills real memory up to its cap, so the cap
+    must be one the machine has free."""
     try:
         got = subprocess.run(
             [python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", f"test/test_{module}.py"],
             cwd=repo, capture_output=True, text=True, timeout=120, check=False,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, **HELD,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            **(HELD if held is None else held),
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return False, "timed out"

@@ -1609,9 +1609,17 @@ def main(argv: list[str]) -> int:
         return runtime.PIN_FAILED
     if not tests:
         tests = seat.test_files(repo)
-    card, why = seat.carded(box, o["--weights"], root) if "--weights" in o else ({}, "")
+    named = ""
+    if "--weights" in o:
+        card, why = seat.carded(box, o["--weights"], root)
+    elif "--model" in o:  # an Ollama tag with a card runs as its card sets
+        card, why, named = seat.card_for(box, o["--model"], root)
+    else:
+        card, why = {}, ""
     if why:
         return runtime.refuse(why)
+    if named:
+        print(f"  card   {named}'s card" + ("" if card else ", which sets nothing yet"))
     memory = card.get("test memory", runtime.memory() // 2 or None)
     runs, rungs = int(o.get("--runs", card.get("fix runs", 3))), []
     most = [1024]  # a fix's reply, once the window is read

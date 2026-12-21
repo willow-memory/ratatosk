@@ -118,8 +118,18 @@ def edited(repo: Path, path: str, old: str, new: str) -> tuple[str | None, str]:
         return None, problem(f"{path!r} is not a file of this repository.")
     if not p.is_file():
         return None, problem(f"{path} does not exist.", "Write makes a new file.")
-    if not isinstance(old, str) or not old:
-        return None, problem("old is empty.", "Copy the text to replace from Read.")
+    if not isinstance(old, str):
+        return None, problem("old is not text.", "Copy the text to replace from Read.")
+    if not old:
+        # nothing to replace: a model sending an empty old means "add this"
+        # (seen 2026-12-19, three times running); it goes at the end, shown
+        # to the person as any edit is
+        if not new.strip():
+            return None, problem("That edit changes nothing: old and new are empty.",
+                                 "If the task is done, say Done.")  # fmt: skip
+        text = p.read_text(encoding="utf-8")
+        sep = "" if not text or text.endswith("\n") else "\n"
+        return text + sep + new + ("" if new.endswith("\n") else "\n"), ""
     if old == new:
         return None, problem("That edit changes nothing: old and new are the same.",
                              "If the task is done, say Done.")  # fmt: skip

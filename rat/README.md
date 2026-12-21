@@ -141,6 +141,12 @@ Bash or Done, until it says it is done. Each edit is shown to you as a
 diff, each new file as one, and each command as it will run, and nothing
 happens until you type `y`.
 
+At a terminal it looks like a coding CLI: the model's word for each step,
+each action as `⏺ Read(path)` with what came of it under `⎿`, rat's own
+checks, mends and undo as steps of their own, diffs with line numbers, and
+each question in a box: 1 yes, 2 no, 3 no with a word for the model. Piped,
+or with `--view plain`, it prints the plain lines shown here.
+
 The repository is what rat writes (`--to`, or the folder you are in), so it
 is never a box's pile: Willow's rule is that nothing changes an original.
 `start --mirror` lays the box on a mirror of the repository's text, kept

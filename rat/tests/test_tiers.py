@@ -62,7 +62,8 @@ def test_models_says_when_there_are_none(made):
 )
 def test_a_bad_model_command_is_refused(argv):
     got = rat("model", *argv)
-    assert got.returncode == 2 and "model add --box BOX --weights FILE" in got.stderr
+    assert got.returncode == 2
+    assert "model add --box BOX (--weights FILE [--runs URL] | --ollama TAG|all)" in got.stderr  # fmt: skip
 
 
 def suggest(box, *argv):

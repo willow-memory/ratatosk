@@ -12,7 +12,7 @@
     python runtime.py suggest --box BOX [--weights FILE] [--url URL ...] [--model NAME ...]
                               [--reasoning none|low|medium|high] [--system FILE]
                               QUESTION
-    python runtime.py model add --box BOX --weights FILE [--runs URL]
+    python runtime.py model add --box BOX (--weights FILE | --ollama TAG|all) [--runs URL]
     python runtime.py models --box BOX
     python runtime.py same-way --box BOX --url URL --model NAME [--questions FILE]
                                [--times N] [--reasoning EFFORT]
@@ -91,6 +91,9 @@ model    `add` keeps a weights file's card beside the box (Willow's
          weights-card: its SHA-256, size, architecture, licence) and puts
          the card's hash on your record (model-card), so a model can't
          change unseen: the one way a file comes to run in this program.
+         `--ollama TAG` (or `all`) makes it from an Ollama tag's own file,
+         found from Ollama's manifest (Willow's model-shelf), so `code`'s
+         `--model TAG` and `/model TAG` run as that card sets.
          `--runs URL` says the server on this machine that serves that
          file, for a model a server runs. `again` puts the card back on
          your record once you've changed it (what the model's header sets
@@ -167,6 +170,9 @@ WEIGHTS_CARD = "adapters/stdlib/weights-card/weights_card.py"
 WEIGHTS_PIN = "adapters/stdlib/weights-pin/weights_pin.py"
 IN_PROCESS = "adapters/deps/in-process/in_process.py"
 MODEL_CARD = "adapters/stdlib/model-card/model_card.py"
+MODEL_SHELF = "adapters/stdlib/model-shelf/model_shelf.py"
+#: where Ollama serves on this machine, the `runs` of a card made from its tag
+OLLAMA_URL = "http://127.0.0.1:11434/v1"
 SAME_WAY = "adapters/stdlib/same-way/same_way.py"
 MODEL_DRIFT = "adapters/stdlib/model-drift/model_drift.py"
 INDEX_CACHE = "adapters/stdlib/index-cache/index_cache.py"
@@ -695,19 +701,76 @@ def on_this_machine(url: str) -> bool:
         return False
 
 
+def ollama_tags(root: Path | None = None) -> dict[str, Path]:
+    """Each Ollama tag on this machine and its weights file, read from
+    Ollama's own manifests by Willow's model-shelf: the file is named by its
+    SHA-256, so nothing is hashed to find it."""
+    root = root or pinned_root()
+    shelf = load(root, MODEL_SHELF, "willow_model_shelf")
+    out: dict[str, Path] = {}
+    for runtime_name, folders in shelf.places(Path.home(), dict(os.environ), Path("/")):
+        if runtime_name != "ollama":
+            continue
+        for folder in folders:
+            if folder.is_dir():
+                for m in shelf.ollama(folder):
+                    if m.path.is_file():
+                        out.setdefault(m.name, m.path)
+    return out
+
+
 def model(argv: list[str]) -> int:
     o = (
-        options(argv[1:], {"--box", "--weights", "--runs"})
+        options(argv[1:], {"--box", "--weights", "--runs", "--ollama"})
         if argv[:1] == ["add"]
         else options(argv[1:], {"--box", "--weights"})
         if argv[:1] == ["again"]
         else None
     )
-    if o is None or not {"--box", "--weights"} <= set(o):
-        return refuse("model add --box BOX --weights FILE [--runs URL] | "
+    if (
+        o is None
+        or "--box" not in o
+        or ("--weights" in o) == ("--ollama" in o and argv[0] == "add")
+        or (argv[0] == "again" and "--weights" not in o)
+    ):
+        return refuse("model add --box BOX (--weights FILE [--runs URL] | --ollama TAG|all) | "
                       "model again --box BOX --weights FILE")  # fmt: skip
     if argv[0] == "again":
         return again(Path(o["--box"]).resolve(), Path(o["--weights"]).resolve())
+    if "--ollama" in o:
+        return from_ollama(Path(o["--box"]).resolve(), o["--ollama"], o.get("--runs", OLLAMA_URL))  # fmt: skip
+    return add_card(Path(o["--box"]).resolve(), Path(o["--weights"]).resolve(), o.get("--runs"))  # fmt: skip
+
+
+def from_ollama(box: Path, tag: str, runs: str) -> int:
+    """A card for an Ollama tag, or for every tag here without one (`all`):
+    its weights file found from Ollama's manifest, its card made as any's."""
+    try:
+        tags = ollama_tags()
+    except ValueError as e:
+        return refuse(f"the Willow pin doesn't hold, so nothing was added: {e}")
+    if tag != "all" and tag not in tags:
+        near = ", ".join(sorted(tags)[:8]) or "none"
+        return refuse(f"{tag} isn't an Ollama tag on this machine (Ollama has: {near})")
+    want = sorted(tags) if tag == "all" else [tag]
+    code = ALIVE
+    for t in want:
+        same = [u for u in want if u < t and tags[u] == tags[t]]
+        if card_of(box, tags[t]).exists():
+            print(f"{t}: has a card already" + (f" (the same file as {same[0]})" if same else ""))  # fmt: skip
+            continue
+        print(f"{t}: {tags[t].name[:19]}…")
+        got = add_card(box, tags[t], runs, name=t)
+        code = code if got == ALIVE else got
+    return code
+
+
+def add_card(box: Path, weights: Path, runs: str | None, name: str = "") -> int:
+    """WEIGHTS' card beside BOX, its hash on your record; NAME, when given,
+    is what a server calls the model (an Ollama tag), kept as `serves`."""
+    o = {"--box": str(box), "--weights": str(weights)}
+    if runs:
+        o["--runs"] = runs
     if "--runs" in o and not on_this_machine(o["--runs"]):
         return refuse(
             f"{o['--runs']} is not on this machine; rat runs no model elsewhere"
@@ -731,11 +794,17 @@ def model(argv: list[str]) -> int:
     sys.stderr.write(got.stderr)
     if got.returncode != ALIVE:
         return got.returncode
-    if "--runs" in o:
-        text = card.read_text(encoding="utf-8")
-        card.write_text(
-            text.replace("-->", f"runs: {o['--runs']}\n-->", 1), encoding="utf-8"
-        )
+    more = (f"runs: {o['--runs']}\n" if "--runs" in o else "") + (
+        f"serves: {name}\n" if name else ""
+    )
+    text = card.read_text(encoding="utf-8")
+    head = text.split("-->", 1)[0]
+    if name and not re.search(r"^name: (?!not in the header)", head, re.M):
+        # a file whose header names no model: the tag that serves it does
+        text = re.sub(r"^name: not in the header\n", "", text, count=1, flags=re.M)
+        more += f"name: {name}\n"
+    if more:
+        card.write_text(text.replace("-->", f"{more}-->", 1), encoding="utf-8")
     got = willow(MODEL_CARD, "add", "--box", box, "--from", card, root=root)
     sys.stdout.write(got.stdout)
     sys.stderr.write(got.stderr)

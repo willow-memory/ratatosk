@@ -19,6 +19,7 @@
     "local-model",
     "model-card",
     "model-drift",
+    "model-shelf",
     "model-window",
     "openai-compatible",
     "privacy",
@@ -108,6 +109,8 @@
     "adapters/stdlib/hook-pin/README.md": "bc76289ffba671a847552c73ce07eafc032d1163779dfbf86c1febbd4171fc98",
     "adapters/stdlib/hook-pin/hook_pin.py": "762ac18c100919300656eda4f26d8a392641a230481c35aee7cf9f3d608ff973",
     "adapters/stdlib/todo/README.md": "b6ba3e9c29d415ccdf0e1d31ae7ef830234ccb6a545efa708ff063a0278ebb03",
-    "adapters/stdlib/todo/todo.py": "0df5a41a58dbf575d705d59d22178dec64fd269af1f66f177d140b704fc104bb"
+    "adapters/stdlib/todo/todo.py": "0df5a41a58dbf575d705d59d22178dec64fd269af1f66f177d140b704fc104bb",
+    "adapters/stdlib/model-shelf/README.md": "a6f223e468df40b2fb9d674d91c802373c093ac27081126864f3260869275553",
+    "adapters/stdlib/model-shelf/model_shelf.py": "a51d64042d31ea615c6ad1d4aa8454a5653bc315e591a3c67e3da54261d960ed"
   }
 }

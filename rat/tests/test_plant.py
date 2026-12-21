@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 
 import plant
+import runtime
 
 CODE = '''def ready(xs, n=1):
     """True when there are n of them."""
@@ -74,7 +75,11 @@ def test_a_test_that_grows_without_end_fails_and_kills_nothing(tmp_path):
     (repo / "test" / "test_grow.py").write_text(
         "def test_grow():\n    keep = []\n    while True:\n        keep.append(bytearray(10**8))\n"
     )
-    ok, last = plant.tests_pass(repo, "grow", sys.executable)
+    # a cap of its own, small: held to half the machine, the test filled real
+    # memory toward 7 GiB and the kernel killed the run, and the terminal
+    # with it (2026-12-20, twice)
+    small = runtime.capped(256 * 1024**2)
+    ok, last = plant.tests_pass(repo, "grow", sys.executable, held=small)
     assert not ok and "failed" in last
 
 

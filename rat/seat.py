@@ -99,6 +99,7 @@ import json
 import re
 import sys
 import textwrap
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -106,10 +107,11 @@ from pathlib import Path
 
 import tools
 
-TOOLS = ("Search", "Read", "Glob", "Edit", "Write", "Bash", "Done")
+TOOLS = ("Search", "Read", "Glob", "Ask", "Edit", "Write", "Bash", "Done")
 #: what each action takes, beside its "why"
 ARGS = {
     "Search": {"words": {"type": "string"}},
+    "Ask": {"question": {"type": "string"}},
     "Read": {"path": {"type": "string"}, "from": {"type": "integer"}},
     "Glob": {"pattern": {"type": "string"}},
     "Edit": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}},
@@ -122,6 +124,21 @@ OPTIONAL = {"Read": {"from"}}
 HOOKS = ("hook-guard", "hook-leaks", "hook-read-first", "hook-errors", "hook-impact")
 ALL_HOOKS = (*HOOKS, "hook-checks")
 HOOK_PIN = "adapters/stdlib/hook-pin/hook_pin.py"
+#: how many earlier turns of the sitting each new one is told
+THREAD = 6
+#: each sitting's turns, a line a turn, only ever added to: kept beside the
+#: box (BOX.rat), never in the repository; the next sitting is told the last
+#: one, and the paths the model took are there to count
+SITTINGS = "sittings.jsonl"
+#: how many of the last sitting's turns a new sitting is told
+LAST = 3
+#: the sitting's own commands, typed at `>`, no model asked
+HELP = """  /model            the models running here, and the cards beside the box
+  /model NAME       move to NAME, run as rat's own settings
+  /model NAME FILE  move to NAME, run as FILE's card sets
+  /status           where this is, what it runs, what it has
+  /forget           this sitting goes on without the last one
+  /exit             leave (so does an empty line, or Ctrl-C)"""
 #: an edit of at most this many lines is mended by code when it fails
 SMALL = 3
 #: the times a model may put a file back as an edit left it failing; this many ends the task
@@ -202,6 +219,19 @@ def code_names(text: str) -> str:
     return " ".join(out)
 
 
+def line_editing() -> None:
+    """At a terminal, the task's line is edited as a shell's is: Delete and
+    the arrows work, and a paste (GNU readline 8.1 on: bracketed paste) waits
+    for Enter, its lines held whole, where plain input() took each newline of
+    a paste as Enter and ran its first line before it could be cut
+    (2026-12-19). No readline (Windows), nothing changes."""
+    try:
+        import readline
+    except ImportError:
+        return
+    readline.parse_and_bind("set enable-bracketed-paste on")
+
+
 def typed_ahead() -> None:
     """Drop what was typed at the terminal before a question was shown: an
     Enter pressed while the model thought, or one left by a pasted task, would
@@ -218,15 +248,24 @@ def typed_ahead() -> None:
         pass
 
 
-RULE = """You change code in a repository, one action at a time. Reply with one JSON action.
+RULE = """You work with the person in a repository, one action at a time. Reply with one JSON action.
+They may ask a question, talk something through, or give you a task to do. A question
+is answered, not turned into a change: change code only when they ask for a change.
 
 Search {words}: the places in the repository that hold these words, by file and line.
 Read {path, from}: a file with its line numbers; from is the first line (1 if left out).
 Glob {pattern}: the files whose names match, like src/**/*.py.
-Edit {path, old, new}: replace old with new. old must occur once, copied exactly from Read.
+Ask {question}: the passages the person's box holds for a question, each cited [where].
+Done {say}: your reply to the person. To a question, the answer, as long as it needs,
+from what you read or were served; cite a passage as [where], only one you were served.
+After a task, what you did in a sentence or two; or why it can't be done.
+
+A question looks like: what does total do? why does this fail? where is the limit set?
+Read what answers it, once, then reply: {"why": "answer", "tool": "Done", "say": "total adds
+each item's amount and returns the sum [src/tally.py:1]."} Don't run tests or edit for a question.
+Edit {path, old, new}: replace old with new. old must occur once, copied exactly from Read; an empty old adds new at the end.
 Write {path, content}: a new file, whole.
 Bash {command}: run one program with its arguments, in the repository. No shell: no pipes, no &&.
-Done {say}: the task is done, or can't be; say what you did in a sentence or two.
 
 Read a file before you Edit it, and again after an edit before the next one.
 After each edit the file is compiled and the tests that reach it are run for you;
@@ -381,7 +420,7 @@ def action_of(reply: str) -> dict | None:
 def line_of(act: dict) -> str:
     """The action in a few words: what the person sees, and older steps are."""
     t = act["tool"]
-    what = {"Search": "words", "Read": "path", "Glob": "pattern", "Edit": "path",
+    what = {"Search": "words", "Ask": "question", "Read": "path", "Glob": "pattern", "Edit": "path",
             "Write": "path", "Bash": "command", "Done": "say"}[t]  # fmt: skip
     return f"{t.lower():<7}{' '.join(str(act[what]).split())[:100]}"
 
@@ -400,7 +439,12 @@ class Seat:
         self.answer, self.say = answer, say
         self.wrote: dict = {}
         self.ran = 0
-        self.asked = False
+        self.asked, self.note = False, ""
+        self.served: set[str] = set()  # each passage served this sitting, by where
+        self.thread: list[
+            tuple[str, str]
+        ] = []  # each earlier turn: the line, what came of it
+        self.reply = ""  # this turn's reply in words
         self.session = uuid.uuid4().hex
         self.python = python  # the Python the repository's tests run under
         # a plan written and allowed before any change: (url, model) of the
@@ -432,6 +476,272 @@ class Seat:
         self.reread = False  # the last Read was of lines the model already has
         self.stats: dict = {}  # each pinned file's (size, mtime, inode) and if it held
         self.pins: dict | None = None  # the hooks' pins you sealed, read once
+        self.acts: list = []  # this turn's actions: [tool, the line said, what came back]
+        # the last sitting in this box, as kept: its turns and when it ended
+        self.last_turns, self.last_at = self.last_sitting()
+
+    # ── where it is, what it is, what it has ─────────────────────────────
+
+    def servers(self) -> list[tuple[str, str, list[str]]]:
+        """(server, url, the models it offers) of each server running here."""
+        got = self.rt.willow(self.rt.LOCAL_MODEL, "servers")
+        out = []
+        for m in map(self.rt.RUNNING.match, got.stdout.splitlines()):
+            if m and m.group(3) not in ("not running", "offers no model"):
+                out.append((m.group(1), m.group(2), m.group(3).split(", ")))
+        return out
+
+    def git_state(self) -> str:
+        """The repository's branch and whether it is clean, read from git."""
+        import subprocess
+
+        def git(*a: str) -> str:
+            got = subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True,
+                                 text=True, check=False)  # fmt: skip
+            return got.stdout.strip() if got.returncode == 0 else ""
+
+        branch = git("rev-parse", "--abbrev-ref", "HEAD")
+        if not branch:
+            return "not a git repository"
+        changed = len(git("status", "--porcelain").splitlines())
+        return f"{branch} · " + (f"{changed} changed" if changed else "clean")
+
+    def about(self) -> list[tuple[str, str]]:
+        """The rows a sitting opens with, all read by code: the repository
+        and its git, the model and its server, the card and what it sets,
+        the tools, and the hooks you sealed. A coding CLI says where it is
+        and what it has before the first task; so does this."""
+        py = [p for p in self.repo.rglob("*.py")
+              if not SKIP & set(p.relative_to(self.repo).parts)]  # fmt: skip
+        tests = test_files(self.repo)
+        return [
+            ("where", f"{self.repo} · {self.git_state()}"),
+            ("files", f"{len(py)} Python file{'' if len(py) == 1 else 's'} · "
+                      f"{len(tests)} test file{'' if len(tests) == 1 else 's'}"),
+            ("model", f"{self.model} at {self.url}"),
+            ("card", self.card_row()),
+            ("runs", self.runs_row()),
+            ("window", f"{self.window:,} tokens ({getattr(self, 'where', 'as set')})"),
+            ("has", "Read Search Glob Ask Edit Write Bash · mend · fix · undo · memory of the sitting"),
+            ("hooks", self.hooks_row()),
+            ("last", self.last_row()),
+        ]  # fmt: skip
+
+    def last_row(self) -> str:
+        if not self.last_turns:
+            return "no sitting kept in this box yet"
+        n = len(self.last_turns)
+        changed = sorted({f for t in self.last_turns for f in t.get("changed", [])})
+        tail = f" · changed {', '.join(changed)}" if changed else ""
+        return (f"{n} turn{'' if n == 1 else 's'}, ended {self.last_at}{tail}"
+                f" · told the model (/forget drops it)")  # fmt: skip
+
+    # ── the sittings, kept beside the box ────────────────────────────────
+
+    def sittings_path(self) -> Path:
+        return self.rt.beside_path(self.box) / SITTINGS
+
+    def last_sitting(self) -> tuple[list[dict], str]:
+        """The last sitting's turns, read from the record, and when it ended;
+        a line that isn't whole JSON (a sitting cut off mid-write) is passed."""
+        try:
+            text = self.sittings_path().read_text(encoding="utf-8")
+        except OSError:
+            return [], ""
+        # only the turns that stood are carried: a struck reply, a stop, or a
+        # reply that only says it doesn't know, told to the next sitting as
+        # what was said, is copied by the model as if it were so (2026-12-20)
+        turns: list[dict] = []
+        for raw in text.splitlines():
+            try:
+                t = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(t, dict) or "sitting" not in t or not stood(t):
+                continue
+            if turns and turns[-1]["sitting"] != t["sitting"]:
+                turns = []
+            turns.append(t)
+        return turns, (turns[-1].get("at", "") if turns else "")
+
+    def from_record(self, line: str) -> str | None:
+        """A question about an earlier sitting, or earlier in this one, is
+        answered by code from the record, no model asked; None for any other
+        line. The record has the answer; a model told it may still say it
+        has none (2026-12-20: the 7B, three times)."""
+        if not ABOUT_BEFORE.search(line):
+            return None
+        if self.thread and not LAST_TIME.search(line):
+            turns = [(said, came) for said, came in self.thread]
+            head = "Earlier in this sitting:"
+        elif self.last_turns:
+            turns = [(t.get("said", ""), came_of_kept(t)) for t in self.last_turns]
+            who = self.last_turns[-1].get("model", "")
+            head = f"Last time ({self.last_at}, {who}):"
+        else:
+            return "No earlier sitting is kept in this box; this one has just begun."
+        return "\n".join([head] + [f"- you said: {said}\n  {tools.clip(came, 200)}"
+                                   for said, came in turns])  # fmt: skip
+
+    def kept_turn(self, line: str, code: int, by: str = "model") -> None:
+        """This turn, added to the record beside the box: what was said, each
+        action the model took and what came back, the reply, what changed,
+        and whether code or the model answered it."""
+        changed = sorted(rel for rel, was in self.wrote.items() if self.now_text(rel) != was)  # fmt: skip
+        turn = {"sitting": self.session, "at": time.strftime("%Y-%m-%d %H:%M"),
+                "model": self.model, "said": line, "acts": self.acts,
+                "reply": self.reply[:2000], "changed": changed, "code": code, "by": by}  # fmt: skip
+        turn["stood"] = stood(turn)
+        try:
+            with self.rt.box_lock(self.box):
+                p = self.rt.beside(self.box) / SITTINGS
+                with p.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(turn, ensure_ascii=False) + "\n")
+        except OSError as e:  # the turn stands; only its record is lost
+            self.say(f"  not    kept: {SITTINGS} ({e.__class__.__name__})")
+
+    def card_row(self) -> str:
+        whose = getattr(self, "whose", "").strip(" ()").replace("'s card", "")
+        if whose:
+            return whose
+        return (
+            "none for this model: model add --ollama TAG (or --weights FILE) makes one"
+        )
+
+    def memory_said(self) -> str:
+        gib = round((self.memory or 0) / 2**30, 1)
+        return f"{gib} GiB" if gib else "no limit"
+
+    def hooks_row(self) -> str:
+        """How many of the hooks you sealed: the hooks line said here, once."""
+        said, self.say = self.say, (lambda *_: None)
+        try:
+            pins = self.sealed_pins()
+        except (OSError, ValueError, KeyError, AttributeError):
+            pins = {}
+        finally:
+            self.say = said
+        n = sum(
+            1 for h in ALL_HOOKS if str((self.root / hook_file(h)).resolve()) in pins
+        )
+        tail = "" if n == len(ALL_HOOKS) else " (pin-hooks proposes them for your seal)"
+        return f"{len(ALL_HOOKS)} run · {n} sealed by you{tail}"
+
+    def runs_row(self) -> str:
+        return (f"steps {self.steps} · stuck after {self.stuck} · flips {self.flip_limit} · "
+                f"mend lines {self.small} · fix runs {self.runs} · tests {self.memory_said()}")  # fmt: skip
+
+    def command(self, line: str) -> None:
+        """A line starting with /: the sitting's own commands, no model asked."""
+        words = line.split()
+        name, args = words[0].lower(), words[1:]
+        if name in ("/help", "/?"):
+            self.say(HELP)
+        elif name == "/status":
+            self.welcome()
+        elif name == "/model":
+            self.switch(args)
+        elif name == "/forget":
+            self.say("  forgot the last sitting: this one goes on without it"
+                     if self.last_turns else "  no last sitting to forget")  # fmt: skip
+            self.last_turns = []
+        else:
+            self.say(f"  not    {name} isn't a command here: /help lists them")
+
+    def picking(self) -> bool:
+        """A list is chosen from with the arrow keys only by a person at a
+        terminal, in the CLI view; piped, or plain, it is printed."""
+        return (
+            hasattr(self.say, "pick")
+            and self.answer is input
+            and sys.stdin.isatty()
+            and sys.stdout.isatty()
+        )
+
+    def switch(self, args: list[str]) -> None:
+        """/model: list what runs here and the cards beside the box, or move
+        the sitting to another model, as its card sets or as rat's own."""
+        running = self.servers()
+        if not args:
+            try:
+                tags = self.rt.ollama_tags(self.root)
+            except (OSError, ValueError, KeyError, AttributeError):
+                tags = {}
+            carded_tags = {t for t, w in tags.items() if self.rt.card_of(self.box, w).is_file()}  # fmt: skip
+            choices = [
+                (m, server, url) for server, url, offers in running for m in offers
+            ]
+            if choices and self.picking():  # at a terminal: ↑ ↓ and Enter
+                width = max(len(m) for m, _, _ in choices)
+                rows = [f"{m:<{width}}  {server} · {'card' if m in carded_tags else 'no card'}"
+                        + ("  ← now" if (m, url) == (self.model, self.url) else "")
+                        for m, server, url in choices]  # fmt: skip
+                now = next((i for i, (m, _, u) in enumerate(choices) if (m, u) == (self.model, self.url)), 0)  # fmt: skip
+                got = self.say.pick("Switch model", rows, now)
+                if got is None:
+                    self.say(f"  model  kept {self.model}")
+                elif choices[got][0] == self.model and choices[got][2] == self.url:
+                    self.say(f"  model  kept {self.model}: it is the one running")
+                else:
+                    self.switch([choices[got][0]])
+                return
+            for server, url, offers in running:
+                for m in offers:
+                    has = "card" if m in carded_tags else "no card"
+                    here = "  ← now" if (m, url) == (self.model, self.url) else ""
+                    self.say(f"  model  {m} on {server} · {has}{here}")
+            if not running:
+                self.say("  model  no server is running here")
+            ollama_files = {f"{w.name}.md" for w in tags.values()}
+            for c in sorted(self.rt.models_of(self.box).glob("*.md")):
+                if c.name not in ollama_files:  # a weights file's own card
+                    self.say(f"  card   {c.name[:-3]} (/model NAME {c.name[:-3]})")
+            if not carded_tags:
+                self.say("  card   none for these yet: model add --box BOX --ollama all makes them")  # fmt: skip
+            return
+        want = args[0]
+        on = [(s, u) for s, u, offers in running if want in offers]
+        if not on:
+            self.say(f"  not    {want} isn't offered by a server running here: /model lists them")  # fmt: skip
+            return
+        if len(args) > 1:
+            card, why = carded(self.box, args[1], self.root)
+            named = Path(args[1]).name
+        else:  # an Ollama tag's own card, when it has one
+            card, why, named = card_for(self.box, want, self.root)
+        if why:
+            self.say(f"  not    {why}")
+            return
+        server, url = on[0]
+        self.model, self.url, self.fmt = want, url, 0
+        self.set_by(card, named)
+        self.say(f"  model  now {want} on {server} at {url}, "
+                 + (f"run as {named}'s card sets" if card else f"{named}'s card sets nothing yet, so rat's own settings run" if named else "run as rat's own settings"))  # fmt: skip
+
+    def set_by(self, card: dict, name: str) -> None:
+        """The seat's settings as CARD sets them, rat's own where it doesn't."""
+        self.steps = card.get("steps", 25)
+        self.stuck = card.get("stuck after", 4)
+        self.flip_limit = card.get("flips", FLIPS)
+        self.small = card.get("mend lines", SMALL)
+        self.runs = card.get("fix runs", RUNS)
+        self.memory = card.get("test memory", self.rt.memory() // 2 or None)
+        self.cap = self.rt.capped(self.memory)
+        window, self.where = window_of(self.root, self.url, self.model, card)
+        if window is None:
+            self.where = f"{self.where}; {BASE} taken"
+        self.window = window or BASE
+        self.sizes = sizes(self.window)
+        self.whose = f" ({name}'s card)" if name else ""
+
+    def welcome(self) -> None:
+        rows = self.about()
+        draw = getattr(self.say, "welcome", None)
+        if draw is not None:
+            draw(rows)
+        else:
+            for label, text in rows:
+                self.say(f"  {label:<7}{text}")
 
     # ── what the model is shown ──────────────────────────────────────────
 
@@ -676,6 +986,9 @@ class Seat:
         if words and not quiet:
             first = words.splitlines()[0]
             self.say(f"  checks {first}")
+            why = why_failed(words) if self.failed else ""
+            if why:  # "and failed:" alone told the person nothing (2026-12-19)
+                self.say(f"  why    {tools.clip(why, 200)}")
         if words and code == 0 and doc.get("decision") != "block":
             words += " Its checks pass: if that was the task, say Done."
         return words
@@ -695,6 +1008,8 @@ class Seat:
         if (
             not (words and self.failed and self.mends)
             or lines_changed(before, after) > self.small
+            # a test's edit: the code isn't the suspect
+            or (path and is_test(Path(path)))
         ):
             return words
         import fix  # fix imports this module
@@ -719,11 +1034,16 @@ class Seat:
                 f"without you; the person allowed it:\n{diff(t.rel, before, after)}\n"
                 + self.now(t.p, t.rel) + ("\n" + again if again else ""))  # fmt: skip
 
-    def undone(self, name: str, p: Path, path: str, before: str, after: str) -> str:
+    def undone(
+        self, name: str, p: Path, path: str, before: str, after: str, failed: str = ""
+    ) -> str:
         """An edit you allowed left tests failing and no mend passed: when the
         tests passed on the file as it was (BEFORE), putting it back is asked
         of you, as its own question. A near miss is a mend's to keep, so this
-        comes only after the mends; "" when it isn't asked or you said no."""
+        comes only after the mends; "" when it isn't asked or you said no.
+        The model is told what FAILED with its edit, so it needn't make it
+        again (2026-12-19: told only that it was put back, the 7B wrote the
+        same test, `self` and all, three more times)."""
         p.write_text(before, encoding="utf-8")
         self.checked(name, p, quiet=True)
         passed_before = not self.failed
@@ -742,6 +1062,7 @@ class Seat:
         self.say(f"  undone {path} is as it was, and its tests pass")
         return (f"Your edit left tests failing that passed before it, and the person "
                 f"put {path} back as it was. The task isn't done: another way, or Done.\n"
+                + (f"What failed with your edit:\n{failed}\n" if failed else "")
                 + self.now(p, path))  # fmt: skip
 
     def back(self, p: Path, path: str) -> str:
@@ -792,21 +1113,93 @@ class Seat:
     # ── the person's yes ─────────────────────────────────────────────────
 
     def allowed(self, show: str) -> bool:
-        self.say(show)
-        self.asked = True
+        self.asked, self.note = True, ""
+        cli = getattr(self.say, "ask", None)  # view.Cli at a terminal
+        if cli is None:
+            self.say(show)
         if self.answer is input:
             typed_ahead()  # only what is typed after the question answers it
+        if cli is not None:
+            yes = cli(show, self.answer)
+            self.note = self.say.note
+            return yes
         try:
             return self.answer("  allow? [y/N] ").strip().lower() == "y"
         except EOFError:
             return False
 
+    def no(self, what: str) -> str:
+        """What the model is told when the person said no to WHAT, with
+        their word for it when they gave one."""
+        told = f"The person said no to this {what}."
+        if self.note:
+            return f"{told} They said: {self.note}"
+        again = {"edit": "make it", "file": "write it", "command": "run it"}[what]
+        return f"{told} Don't {again} again; Done, or another way."
+
     # ── one action ───────────────────────────────────────────────────────
+
+    def asked_box(self, question: str) -> str:
+        """The box's passages for QUESTION, by the kernel's bite through
+        privacy (what `rat ask` prints), each kept as served this sitting so a
+        reply may cite it and no other."""
+        doc = self.rt.read(self.box, question)
+        if doc.get("state") == "refused":
+            return tools.problem(f"The box answered nothing: {' '.join(doc.get('why', '').split())[:200]}",
+                                 "Read or Search the repository instead.")  # fmt: skip
+        served = doc.get("served") or []
+        if not served:
+            return "The box holds no passage for that question."
+        out = []
+        for p in served:
+            where = p.get("where") or p.get("id", "")[:12]
+            self.served.add(where)
+            lacks = p.get("lacks") or []
+            note = f" (lacks: {', '.join(lacks)})" if lacks else ""
+            out.append(f"[{where}]{note}\n{p.get('text', '')}")
+        self.say(f"  served {len(served)} passage{'s' * (len(served) != 1)}: "
+                 + ", ".join(p.get("where", "?") for p in served))  # fmt: skip
+        return "\n\n".join(out)
+
+    def replied(self, say: str) -> int:
+        """A turn that changed nothing ends in the model's words, shown as
+        they are, unless it cites a passage it wasn't served: then struck,
+        and the passages it was served are what stand."""
+        bad = self.struck(say)
+        if bad:
+            self.say(f"  struck it cites {', '.join(bad)}, which it wasn't served this sitting")  # fmt: skip
+            self.reply = f"(struck: it cited {', '.join(bad)}, never served)"
+            return 42
+        self.spoke(say)
+        return 0
+
+    def spoke(self, say: str) -> None:
+        """An answer, as the person is shown it: its first line, then the rest."""
+        lines = say.strip().splitlines() or [""]
+        self.say(f"  answer {lines[0]}")
+        for more in lines[1:]:
+            self.say(f"         {more}")
+
+    def struck(self, say: str) -> list[str]:
+        """Each [where] the reply cites that was never served this sitting:
+        a cite of a passage it wasn't given, which strikes the reply."""
+        cited = re.findall(r"\[([^\[\]\s]+?):(\d+)(?:-\d+)?\]", say)
+        read = {Path(p).relative_to(self.repo).as_posix() for p, _ in self.seen_reads}
+        looked = getattr(self, "first", "") or ""
+        return [
+            f"{path}:{line}"
+            for path, line in cited
+            if f"{path}:{line}" not in self.served  # served by Ask
+            and path not in read  # a file it read, by its lines
+            and f"{path}:{line}" not in looked  # a place the look served
+        ]
 
     def act(self, a: dict) -> str:
         t, repo = a["tool"], self.repo
         if t == "Search":
             return self.places(a["words"])
+        if t == "Ask":
+            return self.asked_box(a["question"])
         if t == "Glob":
             blocked, _ = self.before(
                 "Glob", {"pattern": a["pattern"], "path": str(repo)}
@@ -837,7 +1230,8 @@ class Seat:
             ):
                 self.reread = True
                 return (f"You read {a['path']} from line {start} a step or two ago, and it "
-                        "hasn't changed: its lines are above. Edit it now, or Done.")  # fmt: skip
+                        "hasn't changed: its lines are above. To a question, Done with the "
+                        "answer from them; for a change they asked for, Edit it.")  # fmt: skip
             blocked, _ = self.before("Read", {"file_path": str(p)})
             if blocked:
                 return blocked
@@ -863,13 +1257,13 @@ class Seat:
             before = p.read_text(encoding="utf-8")
             flag = "  (this changes a test)\n" if is_test(p.relative_to(repo)) else ""
             if not self.allowed(flag + diff(a["path"], before, after)):
-                return "The person said no to this edit. Don't make it again; Done, or another way."
+                return self.no("edit")
             p.write_text(after, encoding="utf-8")
             self.wrote.setdefault(a["path"], before)
             self.rt.mirror_one(self.box, self.repo, p)
             said = self.mended(self.checked("Edit", p), before, after, a["path"])
             if self.failed and not self.mend:
-                put_back = self.undone("Edit", p, a["path"], before, after)
+                put_back = self.undone("Edit", p, a["path"], before, after, said)
                 if put_back:
                     return "\n".join([f"Edited {a['path']}.", *notes, put_back])
             # a mended file is shown as it is after the mend, not before it
@@ -889,7 +1283,7 @@ class Seat:
             before = p.read_text(encoding="utf-8") if existed else ""
             flag = "  (this changes a test)\n" if is_test(p.relative_to(repo)) else ""
             if not self.allowed(flag + diff(a["path"], before, a["content"])):
-                return "The person said no to this file. Don't write it again; Done, or another way."
+                return self.no("file")
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(a["content"], encoding="utf-8")
             self.wrote.setdefault(a["path"], before if existed else None)
@@ -898,7 +1292,9 @@ class Seat:
                 self.checked("Write", p), before, a["content"], a["path"]
             )
             if existed and self.failed and not self.mend:
-                put_back = self.undone("Write", p, a["path"], before, a["content"])
+                put_back = self.undone(
+                    "Write", p, a["path"], before, a["content"], said
+                )
                 if put_back:
                     return "\n".join([f"Wrote {a['path']}.", *notes, put_back])
             # a mended file is shown as it is after the mend, not before it
@@ -916,7 +1312,7 @@ class Seat:
             if blocked:
                 return blocked
             if not self.allowed(f"  $ {a['command']}"):
-                return "The person said no to this command. Don't run it again; Done, or another way."
+                return self.no("command")
             code, out = tools.run(repo, argv, self.sizes["read"], self.cap)
             self.ran += 1
             self.rt.keep_mirror(self.box, self.repo)  # a command may change any file
@@ -990,10 +1386,30 @@ class Seat:
                 break
         return out
 
+    def came_of(self) -> str:
+        """What a turn came to, as the next turns are told it: the reply in
+        words, and each file it changed."""
+        changed = ", ".join(sorted(self.wrote))
+        said = " ".join(self.reply.split())[:600] or "(no reply: it stopped)"
+        return said + (f" Changed: {changed}." if changed else "")
+
+    def earlier(self) -> str:
+        """The sitting so far, the last THREAD turns, as the model is told it."""
+        out = ""
+        if self.last_turns:
+            last = "\n".join(f"- They said: {t.get('said', '')}\n  You: {came_of_kept(t)}"
+                             for t in self.last_turns[-LAST:])  # fmt: skip
+            out += (f"You have spoken with them before, in this repository, last on "
+                    f"{self.last_at}. That time ended with:\n{last}\n\n")  # fmt: skip
+        if self.thread:
+            turns = "\n".join(f"- They said: {line}\n  You: {came}" for line, came in self.thread[-THREAD:])  # fmt: skip
+            out += f"Earlier in this sitting:\n{turns}\n\n"
+        return f"{out}Now they say:\n" if out else ""
+
     def chat_of(
         self, task: str, steps: list[tuple[str, str, str]], k: int
     ) -> list[dict]:
-        opening = f"{task}\n\n{self.first}"
+        opening = f"{self.earlier()}{task}\n\n{self.first}"
         if self.the_plan:
             opening += f"\n\nThe plan, which the person allowed:\n{self.the_plan}"
         out = [
@@ -1014,7 +1430,11 @@ class Seat:
         self.seen_reads: dict = {}
         self.went, self.flips = {}, 0
         self.wrote: dict = {}  # each file written this task: its text before (None: new)
+        self.acts = []
         self.ran = 0  # commands run this task
+        # an edit, a write or a command asked for this task, allowed or not:
+        # its Done is a claim to hold to the result, never a reply alone
+        self.tried = False
         self.keep = kept(task, self.repo)
         moved = self.rt.keep_mirror(self.box, self.repo)  # once a task, not a search
         if moved and any(moved):
@@ -1060,6 +1480,9 @@ class Seat:
                 self.say("  (a reply that wasn't an action)")
                 continue
             if act["tool"] == "Done":
+                self.reply = str(act["say"])
+                if not self.tried:  # no change was so much as asked: a reply, no result
+                    return self.replied(self.reply)
                 self.say(f"  done   {act['say']}")
                 self.say(f"  result {self.result()}")  # code's word, not the model's
                 return self.handed("", quiet=True)
@@ -1071,15 +1494,24 @@ class Seat:
                 return self.handed(
                     f"the model asked for the same action {nth(asked[key])} time"
                 )
+            why = " ".join(str(act.get("why", "")).split())
+            if why and why.lower() != "next":
+                self.say(f"  thinks {why[:200]}")  # the model's own word for the step
             self.say(f"  {line_of(act)}")
+            if act["tool"] in ("Edit", "Write", "Bash"):
+                self.tried = True
             self.reread, self.asked = False, False
             seen = self.shown(self.act(act))
-            if act["tool"] in ("Edit", "Write", "Bash") and not self.asked:
+            first_line = seen.splitlines()[0] if seen else ""
+            if (
+                act["tool"] in ("Edit", "Write", "Bash")
+                and not self.asked
+                and " blocked it:" not in first_line  # a hook's block is said already
+            ):
                 # turned away before you were asked: say why, not to the model alone
-                self.say(
-                    f"  not    {tools.clip(seen.splitlines()[0] if seen else '', 160)}"
-                )
+                self.say(f"  not    {tools.clip(first_line, 160)}")
             steps.append((reply, line_of(act), seen))
+            self.acts.append([act["tool"], line_of(act), tools.clip(first_line, 160)])
             if self.flips >= self.flip_limit:
                 return self.handed(
                     "the model put a file back as an earlier edit left it, failing, "
@@ -1120,15 +1552,27 @@ class Seat:
             self.say(
                 f"  stopped {why}" if why.startswith("after") else f"  stopped: {why}"
             )
+            self.say(f"  result {self.result()}")  # a stop says what changed too
         tests = test_files(self.repo)
         if not (self.hands and tests):
             return 0 if quiet else 42
         import fix  # fix imports this module
 
         f = fix.Fix(self, self.runs, tests)
-        n, _ = f.failing()
+        n, words = f.failing()
         if not n:
             return 0
+        where = {s.split()[1].split("::")[0] for s in words.splitlines()
+                 if s.startswith(("FAILED ", "ERROR ")) and len(s.split()) > 1}  # fmt: skip
+        mine = {rel for rel in self.wrote if is_test(Path(rel)) and self.now_text(rel) != self.wrote[rel]}  # fmt: skip
+        if where and where <= mine:
+            # fix mends code; a test this task wrote is likelier wrong than the
+            # code it tests (2026-12-19: fix spent 21 tries and 3 model runs on
+            # by_category, which was right, for a test calling self.assertEqual)
+            self.say(f"  left   {n} test{'' if n == 1 else 's'} still fail, in "
+                     f"{', '.join(sorted(where))}, which this task changed; fix mends "
+                     "code, not a test the task wrote, so it isn't handed")  # fmt: skip
+            return 42
         self.say(f"  hand   {n} test{'' if n == 1 else 's'} still fail; fix takes them, "
                  "the model asked of the lines they land in")  # fmt: skip
         code = f.go()
@@ -1137,17 +1581,52 @@ class Seat:
         return code
 
     def sit(self) -> int:
-        self.say(f"rat code in {self.repo}, {self.model} at {self.url}.\n"
-                 "A task a line; an empty line ends it.")  # fmt: skip
+        if hasattr(self.say, "welcome"):
+            self.welcome()
+        else:
+            self.say(f"rat code in {self.repo}, {self.model} at {self.url}.\n"
+                     "A task a line; an empty line ends it.")  # fmt: skip
         code = 0
+        here = self.answer is input and sys.stdin.isatty()
+        if here:
+            line_editing()
         while True:
+            if here:
+                typed_ahead()  # what a paste left after its first line isn't a task
             try:
                 line = self.answer("> ")
             except EOFError:
                 break
+            except KeyboardInterrupt:  # Ctrl-C at the prompt ends the sitting, said
+                self.say("")
+                break
             if not line.strip():
                 break
-            code = self.task(line.strip())
+            line = " ".join(line.split())  # a paste held whole is one task
+            if line.lower() in ("/exit", "/quit"):
+                break
+            if line.startswith("/"):
+                self.command(line)
+                continue
+            told = self.from_record(line)
+            if told is not None:  # code's answer, from the record: no model asked
+                self.say("  record the sittings kept beside the box, read by code")
+                self.spoke(told)
+                self.reply, self.wrote, self.acts = told, {}, []
+                self.kept_turn(line, 0, by="code")
+                continue
+            try:
+                self.reply = ""
+                code = self.task(line.strip())
+                self.thread.append((line, self.came_of()))
+                self.kept_turn(line, code)
+            except KeyboardInterrupt:
+                # Ctrl-C in a task ends the sitting there: what it changed is
+                # said, since a try of fix's may be in place when it came
+                self.say("\n  stopped: Ctrl-C")
+                self.say(f"  result {self.result()}")
+                self.kept_turn(line, 130)
+                return 130
         if self.withheld:
             self.say("withheld from the model by privacy: "
                      + ", ".join(f"{n} {k}" for k, n in sorted(self.withheld.items())))  # fmt: skip
@@ -1159,6 +1638,43 @@ SKIP = {".git", ".venv", "venv", "node_modules", "__pycache__", "build", "dist"}
 #: a file this short is better written whole than edited by a model that
 #: can't copy its text
 SHORT = 40
+
+
+#: a question about what was said or done before: code answers it from the record
+ABOUT_BEFORE = re.compile(
+    r"\bwhat (?:did|have|were) (?:i|we|you)\b.*\b(?:last time|last session|last sitting"
+    r"|before|previously|earlier|yesterday)\b"
+    r"|\bwhat were we (?:doing|working on|talking about)\b"
+    r"|\bwhere (?:did|were) we (?:leave off|left off)\b",
+    re.I,
+)
+#: such a question asks of the last sitting, not of this one
+LAST_TIME = re.compile(r"\blast (?:time|session|sitting)\b|\byesterday\b", re.I)
+#: a reply that only says it doesn't know or has nothing: not carried
+NO_ANSWER = re.compile(
+    r"^\W*(?:i'?m sorry|sorry|i (?:do not|don't|can ?not|can't) (?:have|find|see|know|help))"
+    r"|could you (?:please )?(?:rephrase|clarify|provide more)",
+    re.I,
+)
+
+
+def stood(turn: dict) -> bool:
+    """Whether a kept turn is carried to the next sitting: the model's reply,
+    or a change, that ended well; not code's answers about the record itself,
+    nor a struck reply, a stop, or a reply that only says it doesn't know."""
+    if "stood" in turn:
+        return bool(turn["stood"])
+    reply = str(turn.get("reply", ""))
+    return (turn.get("by", "model") == "model" and turn.get("code") == 0
+            and bool(reply.strip()) and not NO_ANSWER.search(reply))  # fmt: skip
+
+
+def came_of_kept(turn: dict) -> str:
+    """A kept turn as a new sitting is told it: as came_of says this one's."""
+    said = " ".join(str(turn.get("reply", "")).split())[:600]
+    said = said or "(no reply: it stopped)"
+    changed = ", ".join(turn.get("changed", []))
+    return said + (f" Changed: {changed}." if changed else "")
 
 
 def holding(repo: Path, text: str, but: Path, most: int = 3) -> list[str]:
@@ -1259,6 +1775,22 @@ def carded(box: Path, weights: str, root: Path) -> tuple[dict, str]:
     return got, (f"{card.name}: {why}" if why else "")
 
 
+def card_for(box: Path, model: str, root: Path) -> tuple[dict, str, str]:
+    """(what MODEL's card sets, why it can't be used, whose card) when MODEL
+    is an Ollama tag with a card beside BOX (`model add --ollama TAG`);
+    ({}, "", "") when it has none, so rat's own settings run."""
+    import runtime
+
+    try:
+        weights = runtime.ollama_tags(root).get(model)
+    except (OSError, ValueError, KeyError, AttributeError):
+        return {}, "", ""
+    if weights is None or not runtime.card_of(box, weights).is_file():
+        return {}, "", ""
+    card, why = carded(box, str(weights), root)
+    return card, why, model
+
+
 def window_of(root: Path, url: str, model: str, card: dict) -> tuple[int | None, str]:
     """(the model's window in tokens, where it was read): the card's
     `context`, else the model's own server (Willow's model-window); None
@@ -1297,6 +1829,20 @@ def lines_changed(before: str, after: str) -> int:
     """How many lines an edit took out or put in, the larger."""
     d = list(difflib.ndiff(before.splitlines(), after.splitlines()))
     return max(sum(s.startswith("- ") for s in d), sum(s.startswith("+ ") for s in d))
+
+
+def why_failed(words: str) -> str:
+    """The line of a test run that says why it failed: pytest's first `E`
+    line (an assertion, a missing fixture), else a FAILED or ERROR line's
+    reason; "" when it has neither."""
+    lines = words.splitlines()
+    for s in lines:
+        if re.match(r"\s*E\s+\S", s):
+            return re.sub(r"^\s*E\s+", "", s).strip()
+    for s in lines:
+        if s.startswith(("FAILED ", "ERROR ")) and " - " in s:
+            return s.split(" - ", 1)[1].strip()
+    return ""
 
 
 def added_lines(before: str, after: str) -> set[str]:
@@ -1353,16 +1899,17 @@ def main(argv: list[str]) -> int:
 
     o = runtime.options(
         argv, {"--box", "--url", "--model", "--to", "--steps", "--python", "--plan",
-               "--plan-url", "--plan-model", "--mend", "--hand", "--weights"},
+               "--plan-url", "--plan-model", "--mend", "--hand", "--weights", "--view"},
     )  # fmt: skip
     usage = ("code --box BOX --url URL --model NAME [--to REPO] [--steps N] [--python PY] "
              "[--plan yes] [--plan-url URL] [--plan-model NAME] [--mend no] [--hand no] "
-             "[--weights FILE]")  # fmt: skip
+             "[--weights FILE] [--view plain]")  # fmt: skip
     if (
         o is None
         or not {"--box", "--url", "--model"} <= set(o)
         or o.get("--mend", "no") != "no"
         or o.get("--hand", "no") != "no"
+        or o.get("--view", "cli") not in ("cli", "plain")
     ):
         return runtime.refuse(usage)
     if not o.get("--steps", "25").isdigit() or int(o.get("--steps", "25")) < 1:
@@ -1393,7 +1940,11 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return runtime.PIN_FAILED
-    card, why = carded(box, o["--weights"], root) if "--weights" in o else ({}, "")
+    if "--weights" in o:
+        card, why = carded(box, o["--weights"], root)
+        named = Path(o["--weights"]).name
+    else:  # an Ollama tag with a card runs as its card sets
+        card, why, named = card_for(box, o["--model"], root)
     if why:
         return runtime.refuse(why)
     steps = int(o["--steps"]) if "--steps" in o else card.get("steps", 25)
@@ -1407,6 +1958,12 @@ def main(argv: list[str]) -> int:
                 runs=card.get("fix runs", RUNS),
                 memory=card.get("test memory", runtime.memory() // 2 or None),
                 window=window)  # fmt: skip
-    whose = f" ({Path(o['--weights']).name}'s card)" if card else ""
-    seat.say(said_settings(seat, whose, where))
+    if o.get("--view", "cli") == "cli" and sys.stdin.isatty() and sys.stdout.isatty():
+        import view
+
+        seat.say = view.Cli()  # a coding CLI's look; piped, the plain lines
+    whose = f" ({named}'s card)" if named else ""
+    seat.whose, seat.where = whose, where
+    if not hasattr(seat.say, "welcome"):  # the CLI's welcome holds these rows
+        seat.say(said_settings(seat, whose, where))
     return seat.sit()

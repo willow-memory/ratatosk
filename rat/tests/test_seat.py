@@ -43,7 +43,7 @@ def act(tool: str, why: str = "next", **args) -> str:
 
 
 def code(
-    repo, server, *lines, steps=None, more=(), hand=False
+    repo, server, *lines, steps=None, more=(), hand=False, model="gemma3:4b"
 ) -> subprocess.CompletedProcess:
     """`rat code` in REPO, the person typing LINES (the task, then each
     answer), the model the stand-in; a stuck sitting hands its tests to fix
@@ -55,7 +55,7 @@ def code(
     ]
     return subprocess.run(
         [sys.executable, str(ROOT / "runtime.py"), "code", "--box", repo.parent / "box",
-         "--url", server.url, "--model", "gemma3:4b", "--to", repo, *more],
+         "--url", server.url, "--model", model, "--to", repo, *more],
         input="".join(f"{s}\n" for s in lines), capture_output=True, text=True,
         encoding="utf-8", cwd=ROOT, check=False,
     )  # fmt: skip
@@ -90,7 +90,7 @@ def test_a_task_read_edited_on_your_yes_and_done(repo, server):
     fmt = server.sent[0]["response_format"]
     assert fmt["type"] == "json_schema"
     assert {a["properties"]["tool"]["enum"][0] for a in fmt["json_schema"]["schema"]["anyOf"]} == {
-        "Search", "Read", "Glob", "Edit", "Write", "Bash", "Done"}  # fmt: skip
+        "Search", "Read", "Glob", "Ask", "Edit", "Write", "Bash", "Done"}  # fmt: skip
     assert told(server, 1).startswith("Result:\n1\tRETRY_LIMIT = 3")
     assert "Edited src/net.py" in told(server, 2)
 
@@ -131,6 +131,150 @@ def test_a_task_in_prose_is_looked_for_by_its_code_names(repo, server):
     assert "src/net.py:1\nRETRY_LIMIT = 3" in server.sent[0]["messages"][-1]["content"]
 
 
+def test_a_paste_waits_for_enter_and_is_one_task():
+    """Plain input() took each newline of a paste as Enter: the first line ran
+    as the task before it could be cut (2026-12-19). With line_editing, a
+    terminal's bracketed paste waits for Enter and comes back whole."""
+    pty = pytest.importorskip("pty")
+    pytest.importorskip("readline")
+    import os
+    import select
+    import time
+
+    child = (
+        f"import sys; sys.path.insert(0, {str(ROOT)!r})\n"
+        "import seat; seat.line_editing()\n"
+        "print('GOT', repr(input('> ')), flush=True)\n"
+    )
+    pid, fd = pty.fork()
+    if pid == 0:  # pragma: no cover - the child
+        os.execv(sys.executable, [sys.executable, "-c", child])
+
+    def said(wait: float) -> bytes:
+        out, end = b"", time.monotonic() + wait
+        while time.monotonic() < end:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    out += os.read(fd, 4096)
+                except OSError:
+                    break
+        return out
+
+    said(1.0)
+    os.write(fd, b"\x1b[200~first line\nsecond line\x1b[201~")
+    assert b"GOT" not in said(0.8), "a paste doesn't run before Enter"
+    os.write(fd, b"\r")
+    assert b"GOT 'first line\\nsecond line'" in said(2.0)
+    os.waitpid(pid, 0)
+
+
+def test_a_no_with_a_word_tells_the_model_that_word(repo, server):
+    """With the CLI's third choice, a no carries the person's word: the 7B,
+    told only no, gave up at once (2026-12-19)."""
+    import seat
+    import view
+
+    said: list[str] = []
+    cli = view.Cli(out=said.append, color=False)
+    s = seat.Seat.__new__(seat.Seat)
+    answers = iter(["3", "use plain asserts"])
+    s.say, s.answer = cli, lambda prompt: next(answers)
+    assert s.allowed(DIFF_SHOWN) is False
+    assert (
+        s.no("edit") == "The person said no to this edit. They said: use plain asserts"
+    )
+    s.answer = lambda prompt: "2"
+    assert s.allowed(DIFF_SHOWN) is False
+    assert s.no("edit").endswith("Don't make it again; Done, or another way.")
+
+
+DIFF_SHOWN = "  --- a/src/net.py\n  +++ b/src/net.py\n  @@ -1,1 +1,1 @@\n  -A\n  +B"
+
+
+def test_the_models_word_for_each_step_is_said(repo, server):
+    server.replies = [act("Read", why="to see the limit", path="src/net.py"), DONE]
+    got = code(repo, server, "raise the retry limit to 5")
+    assert "  thinks to see the limit\n  read   src/net.py" in got.stdout
+
+
+def test_a_sitting_opens_by_saying_where_it_is_and_what_it_has(repo):
+    """Claude Code, Gemini's CLI and Cursor each say where they are, what
+    runs and what they have before the first task; the owner's word
+    (2026-12-19): so should a local one whose models are swapped on cards."""
+    import view
+
+    said: list[str] = []
+    s = a_seat(repo, seat_root())
+    s.say = view.Cli(out=said.append, color=False)
+    s.whose, s.where = "", "its server didn't say"
+    rows = dict(s.about())
+    assert rows["where"] == f"{s.repo} · not a git repository"
+    assert rows["files"] == "1 Python file · 0 test files"
+    assert rows["model"] == "m at http://127.0.0.1:9"
+    assert rows["card"].startswith("none for this model: model add --ollama TAG")
+    assert rows["runs"].startswith("steps 25 · stuck after 4 · flips 2 · mend lines 3")
+    assert rows["hooks"].startswith("6 run · 0 sealed by you")
+    s.welcome()
+    text = "\n".join(said)
+    assert (
+        "✻ rat code" in text and "where  " in text and "/model to switch models" in text
+    )
+
+
+def test_the_sittings_own_commands_ask_no_model(repo, monkeypatch):
+    said: list[str] = []
+    s = a_seat(repo, seat_root())
+    s.say = said.append
+    monkeypatch.setattr(
+        s, "servers", lambda: [("ollama", "http://127.0.0.1:9", ["m", "coder"])]
+    )
+    monkeypatch.setattr(s.rt, "ollama_tags", lambda root=None: {})  # not this machine's
+    s.command("/help")
+    assert "/model NAME FILE" in said[-1]
+    said.clear()
+    s.command("/model")
+    assert "  model  m on ollama · no card  ← now" in said
+    assert "  model  coder on ollama · no card" in said
+    assert any("model add --box BOX --ollama all" in x for x in said)
+    s.command("/model nope")
+    assert "isn't offered by a server running here" in said[-1]
+    s.steps = 3
+    s.command("/model coder")
+    assert s.model == "coder" and s.steps == 25, "rat's own settings, no card"
+    assert said[-1].startswith("  model  now coder on ollama")
+    s.command("/frob")
+    assert said[-1] == "  not    /frob isn't a command here: /help lists them"
+    s.command("/model coder missing.gguf")
+    assert "missing.gguf has no card" in said[-1] and s.model == "coder"
+
+
+def test_ctrl_c_ends_the_sitting_without_a_traceback(repo):
+    """Ctrl-C at `>` printed a KeyboardInterrupt traceback (2026-12-19)."""
+    import seat
+
+    def interrupted(prompt):
+        raise KeyboardInterrupt
+
+    said = []
+    s = seat.Seat.__new__(seat.Seat)
+    s.repo, s.model, s.url, s.withheld, s.ran = repo, "m", "u", {}, 0
+    s.rt, s.box, s.session, s.acts, s.reply = runtime, repo.parent / "box", "x", [], ""
+    s.answer, s.say = interrupted, said.append
+    assert s.sit() == 0
+    assert not any("Traceback" in x for x in said)
+
+    def task(line):
+        s.wrote = {"src/net.py": "old text\n"}
+        raise KeyboardInterrupt
+
+    s.answer, s.task = (lambda prompt: "a task"), task
+    assert s.sit() == 130
+    assert "\n  stopped: Ctrl-C" in said
+    assert "  result 1 file changed: src/net.py" in said
+    kept = (repo.parent / "box.rat" / "sittings.jsonl").read_text().splitlines()
+    assert json.loads(kept[-1])["code"] == 130, "a turn Ctrl-C ended is kept too"
+
+
 def test_what_was_typed_before_the_question_doesnt_answer_it(monkeypatch):
     """An Enter pressed while the model thought, or left by a pasted task,
     sat in the terminal and answered `allow?` as no before the person had
@@ -155,8 +299,8 @@ def test_an_edit_of_a_file_never_read_is_blocked_by_hook_read_first(repo, server
     assert "allow?" not in got.stdout, "blocked before anyone is asked"
     assert (repo / "src" / "net.py").read_text() == NET
     assert told(server).startswith("Result:\nhook-read-first blocked it:")
-    assert "  not    hook-read-first blocked it:" in got.stdout, (
-        "the person is told why too, not the model alone"
+    assert got.stdout.count("hook-read-first blocked it:") == 1, (
+        "the person is told why too, once: the hook's own line, no `not` beside it"
     )
     assert "result nothing in the repository changed" in got.stdout
 
@@ -366,7 +510,8 @@ def test_a_model_that_doesnt_answer(repo, server):
 def test_more_than_one_task_and_an_empty_line_ends_it(repo, server):
     server.replies = [DONE, DONE]
     got = code(repo, server, "one", "two", "", "three")
-    assert got.stdout.count("done   ") == 2 and len(server.sent) == 2
+    # nothing asked of the repository: each Done is a reply, said as an answer
+    assert got.stdout.count("answer ") == 2 and len(server.sent) == 2
 
 
 @pytest.mark.parametrize("argv,said", [
@@ -711,12 +856,12 @@ def test_a_file_asked_for_again_turns_the_next_reply_from_read(repo, server):
     got = code(repo, server, "read it")
     assert got.returncode == 0
     assert (
-        "next   not Read again: one of Search, Glob, Edit, Write, Bash, Done"
+        "next   not Read again: one of Search, Glob, Ask, Edit, Write, Bash, Done"
         in got.stdout
     )
     assert [allowed_tools(s) for s in server.sent][2:] == [
-        ["Search", "Read", "Glob", "Edit", "Write", "Bash", "Done"],
-        ["Search", "Glob", "Edit", "Write", "Bash", "Done"],
+        ["Search", "Read", "Glob", "Ask", "Edit", "Write", "Bash", "Done"],
+        ["Search", "Glob", "Ask", "Edit", "Write", "Bash", "Done"],
     ]
 
 
@@ -844,6 +989,90 @@ def test_no_to_the_undo_leaves_the_edit(repo, server):
     assert "result 1 file changed: src/tally.py" in got.stdout
 
 
+def test_an_empty_old_adds_new_at_the_end(repo, server):
+    """Asked to add a test, the 7B sent an Edit with an empty old three times,
+    refused as "old is empty." each time, until the task stopped (2026-12-19).
+    Nothing to replace means add: at the end, shown and asked as any edit."""
+    import tools
+
+    p = repo / "src" / "net.py"
+    after, why = tools.edited(repo, "src/net.py", "", "def more():\n    pass")
+    assert why == "" and after == NET + "def more():\n    pass\n"
+    p.write_text("X = 1")  # no newline at its end
+    assert tools.edited(repo, "src/net.py", "", "Y = 2\n")[0] == "X = 1\nY = 2\n"
+    assert tools.edited(repo, "src/net.py", "", "  \n")[0] is None, "adds nothing"
+    p.write_text(NET)
+    add = act("Edit", path="src/net.py", old="", new="TIMEOUT = 10\n")
+    server.replies = [READ, add, DONE]
+    got = code(repo, server, "add a timeout", "y")
+    assert "+TIMEOUT = 10" in got.stdout and "allow? [y/N]" in got.stdout
+    assert p.read_text() == NET + "TIMEOUT = 10\n"
+
+
+def test_a_refusal_no_hook_said_is_said_as_not(repo, server):
+    server.replies = [
+        READ,
+        act("Edit", path="src/net.py", old="nowhere", new="x"),
+        DONE,
+    ]
+    got = code(repo, server, "change it")
+    assert "  not    old was not found in src/net.py." in got.stdout
+
+
+def test_a_failing_test_this_task_wrote_isnt_handed_to_fix(repo, server):
+    """fix mends code: handed a test the task wrote, calling self.assertEqual
+    outside a TestCase, it spent 21 tries and 3 model runs on by_category,
+    which was right (2026-12-19). Said, and not handed."""
+    tally(repo)
+    bad = act("Edit", path="tests/test_tally.py", old="",
+              new="class TestTally:\n    def test_empty(self):\n"
+                  "        self.assertEqual(tally.by_category([]), {})\n")  # fmt: skip
+    server.replies = [act("Read", path="tests/test_tally.py"), bad, DONE]
+    got = code(repo, server, "add a test for by_category", "y", "n", hand=True)
+    out = got.stdout
+    assert got.returncode == 42, out
+    assert (
+        "left   1 test still fail, in tests/test_tally.py, which this task changed"
+        in out
+    )
+    assert "rat fix in" not in out, "not handed"
+    assert "mend   " not in out, "a test's edit isn't mended in the code either"
+    assert "undo   the tests passed before this edit" in out, "put back is asked"
+
+
+def test_a_stopped_task_says_what_changed_too(repo, server):
+    server.replies = [READ, READ, READ, DONE]
+    got = code(repo, server, "read it")
+    assert "stopped: the model gave the same reply three times running" in got.stdout
+    assert "result nothing in the repository changed" in got.stdout
+
+
+def test_why_a_check_failed_is_said_and_told_after_an_undo(repo, server):
+    """`checks ... and failed:` ended there, and after an undo the model was
+    told only that its edit was put back: it wrote the same `self` test three
+    more times (2026-12-19). The reason is said, and told."""
+    import seat
+
+    assert seat.why_failed("x failed:\n  E       fixture 'self' not found\n") == (
+        "fixture 'self' not found"
+    )
+    assert seat.why_failed("FAILED t.py::a - AssertionError: 1 != 2") == (
+        "AssertionError: 1 != 2"
+    )
+    assert seat.why_failed("nothing here") == ""
+    tally(repo)
+    bad = act("Edit", path="tests/test_tally.py", old="",
+              new="def test_empty(self):\n    assert tally.by_category([]) == {}\n")  # fmt: skip
+    server.replies = [act("Read", path="tests/test_tally.py"), bad, DONE]
+    got = code(repo, server, "add a test for by_category", "y", "y")
+    assert "  why    " in got.stdout and "self" in got.stdout.split("  why    ")[1], (
+        got.stdout
+    )
+    words = told(server)
+    assert "put tests/test_tally.py back as it was" in words
+    assert "What failed with your edit:" in words and "self" in words
+
+
 def test_the_mend_tries_the_lines_an_edit_wrote_first():
     import fix
 
@@ -967,9 +1196,13 @@ def test_done_with_tests_failing_hands_them_to_fix(repo, server):
     failing test, asks the model of double's lines alone, and what passes
     waits on your y."""
     calc(repo)
-    server.replies = [act("Read", path="src/calc.py"), DONE]
+    wrong = act(
+        "Edit", path="src/calc.py", old="    return x\n", new="    return x + 1\n"
+    )
+    server.replies = [act("Read", path="src/calc.py"), wrong, DONE]
     server.reply = FIXED  # each of fix's runs
-    got = code(repo, server, "make double double its argument", "y", hand=True)
+    # the edit refused, its Done is still a claim held to the tests
+    got = code(repo, server, "make double double its argument", "n", "y", hand=True)
     assert "  hand   1 test still fail; fix takes them" in got.stdout
     assert "allow? [y/N]" in got.stdout
     assert got.returncode == 0, got.stdout
@@ -1078,6 +1311,75 @@ def test_the_cards_settings_run_the_seat(repo, tmp_path, server):
     assert "stopped after 2 steps" in got.stdout
     got = code(repo, server, "wander", more=["--weights", w, "--steps", "1"])
     assert "  card   steps 1," in got.stdout, "--steps still wins"
+
+
+def ollama_store(tmp_path, monkeypatch, tag="tiny:1b"):
+    """An Ollama store as Ollama keeps one: TAG's manifest naming its model
+    layer, and the layer under its SHA-256 (a GGUF header and nothing more)."""
+    import hashlib
+
+    store = tmp_path / "ollama"
+    body = gguf(tmp_path / "w.gguf").read_bytes()
+    name = "sha256-" + hashlib.sha256(body).hexdigest()
+    (store / "blobs").mkdir(parents=True)
+    (store / "blobs" / name).write_bytes(body)
+    model, t = tag.split(":")
+    m = store / "manifests" / "registry.ollama.ai" / "library" / model / t
+    m.parent.mkdir(parents=True)
+    layer = {"mediaType": "application/vnd.ollama.image.model"}
+    layer["digest"] = name.replace("-", ":", 1)
+    m.write_text(json.dumps({"layers": [layer]}))
+    monkeypatch.setenv("OLLAMA_MODELS", str(store))
+    return store / "blobs" / name
+
+
+def test_a_card_is_made_from_an_ollama_tag_and_runs_that_tag(
+    repo, tmp_path, server, monkeypatch
+):
+    """Ollama keeps a tag's weights under their SHA-256 (`blobs/sha256-...`):
+    `model add --ollama TAG` finds the file from Ollama's manifest (Willow's
+    model-shelf) and makes its card, and `code --model TAG` runs as it sets,
+    with no weights path typed (the owner's word, 2026-12-19)."""
+    weights = ollama_store(tmp_path, monkeypatch)
+    box = repo.parent / "box"
+    got = rat("model", "add", "--box", box, "--ollama", "nope:1b")
+    assert got.returncode == 2 and "isn't an Ollama tag on this machine" in got.stderr
+    got = rat("model", "add", "--box", box, "--ollama", "all")
+    assert got.returncode == 0, got.stdout + got.stderr
+    card = runtime.card_of(box, weights)
+    text = card.read_text()
+    assert "serves: tiny:1b" in text and "runs: http://127.0.0.1:11434/v1" in text
+    assert "name: tiny" in text, "the header's own name stands"
+    again = rat("model", "add", "--box", box, "--ollama", "all")
+    assert "tiny:1b: has a card already" in again.stdout
+    card.write_text(text.replace("-->", "steps: 2\n-->", 1))
+    assert rat("model", "again", "--box", box, "--weights", weights).returncode == 0
+    server.replies = [act("Glob", pattern="*"), act("Read", path="src/net.py")]
+    got = code(repo, server, "wander", model="tiny:1b")
+    assert "(tiny:1b's card)" in got.stdout and "  card   steps 2," in got.stdout, (
+        got.stdout
+    )
+    assert "stopped after 2 steps" in got.stdout
+
+
+def test_a_tags_file_that_names_no_model_is_named_by_its_tag(
+    repo, tmp_path, monkeypatch
+):
+    """Ollama's gemma3:4b and qwen3.5 hold no general.name: the tag names
+    the model on its card, or model-card refuses the card as nameless."""
+    import hashlib
+
+    weights = ollama_store(tmp_path, monkeypatch, tag="gemma3:4b")
+    body = gguf(tmp_path / "n.gguf", name=None).read_bytes()
+    nameless = weights.with_name("sha256-" + hashlib.sha256(body).hexdigest())
+    nameless.write_bytes(body)
+    manifest = next((tmp_path / "ollama" / "manifests").rglob("4b"))
+    manifest.write_text(manifest.read_text().replace(weights.name[7:], nameless.name[7:]))  # fmt: skip
+    box = repo.parent / "box"
+    got = rat("model", "add", "--box", box, "--ollama", "all")
+    assert got.returncode == 0, got.stdout + got.stderr
+    text = runtime.card_of(box, nameless).read_text()
+    assert "name: gemma3:4b" in text and "not in the header\nname" not in text
 
 
 def test_a_card_that_sets_a_bad_value_runs_nothing(repo, tmp_path, server):
@@ -1257,3 +1559,172 @@ def test_a_server_is_waited_for_until_it_comes_back(server):
         s.bind(("127.0.0.1", 0))
         closed = f"http://127.0.0.1:{s.getsockname()[1]}/v1"
     assert not seat.came_back(closed, 0.3, every=0.1)
+
+
+def test_model_with_no_name_opens_the_picker_at_a_terminal(repo, monkeypatch):
+    s = a_seat(repo, seat_root())
+    said: list[str] = []
+    picked: list[list[str]] = []
+
+    class Say:
+        def __call__(self, text=""):
+            said.append(text)
+
+        def pick(self, title, rows, at):
+            picked.append(rows)
+            assert at == 0 and rows[0].endswith("← now")
+            return 1
+
+    s.say = Say()
+    monkeypatch.setattr(s, "picking", lambda: True)
+    monkeypatch.setattr(s, "servers", lambda: [("ollama", "http://127.0.0.1:9", ["m", "coder"])])  # fmt: skip
+    monkeypatch.setattr(s.rt, "ollama_tags", lambda root=None: {})
+    s.command("/model")
+    assert len(picked) == 1 and "coder  ollama · no card" in picked[0][1]
+    assert s.model == "coder" and said[-1].startswith("  model  now coder on ollama")
+
+
+def test_fix_runs_a_tag_as_its_card_sets_too(repo, tmp_path, server, monkeypatch):
+    """`rat fix --model TAG` finds the tag's card as `rat code` does, so an
+    Ollama model needs no weights path typed for fix either."""
+    weights = ollama_store(tmp_path, monkeypatch)
+    box = repo.parent / "box"
+    assert rat("model", "add", "--box", box, "--ollama", "tiny:1b").returncode == 0
+
+    def fix_with(tag):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", box,
+             "--url", server.url, "--model", tag, "--to", repo],
+            capture_output=True, text=True, encoding="utf-8", cwd=ROOT, check=False,
+        )  # fmt: skip
+
+    assert (
+        "  card   tiny:1b's card, which sets nothing yet" in fix_with("tiny:1b").stdout
+    )
+    card = runtime.card_of(box, weights)
+    card.write_text(card.read_text().replace("-->", "fix runs: 1\n-->", 1))
+    got = fix_with("tiny:1b")
+    assert got.returncode == 2 and "isn't the card on your record" in got.stderr, (
+        "a card changed unseen runs nothing in fix either"
+    )
+    assert rat("model", "again", "--box", box, "--weights", weights).returncode == 0
+    got = fix_with("tiny:1b")
+    assert "  card   tiny:1b's card\n" in got.stdout, got.stdout + got.stderr
+    assert "  card   " not in fix_with("gemma3:4b").stdout, "no card: no line"
+
+
+def test_a_question_is_answered_in_words_with_no_result_or_tests(repo, server):
+    """Claude Code doesn't only code (the owner's word, 2026-12-20): a turn
+    that changes nothing ends in the model's answer, shown as text, with no
+    result line, no tests and no hand to fix."""
+    server.replies = [
+        act("Read", path="src/net.py"),
+        act("Done", say="RETRY_LIMIT is 3.\nfetch tries that many times."),
+    ]
+    got = code(repo, server, "what is the retry limit?")
+    assert (
+        "  answer RETRY_LIMIT is 3.\n         fetch tries that many times."
+        in got.stdout
+    )
+    assert "result " not in got.stdout and "rat fix" not in got.stdout
+    rule = server.sent[0]["messages"][0]["content"]
+    assert "A question\nis answered, not turned into a change" in rule
+
+
+def test_the_sitting_remembers_its_earlier_turns(repo, server):
+    server.replies = [
+        act("Done", say="RETRY_LIMIT is 3."),
+        act("Done", say="Because net.py says so."),
+    ]
+    code(repo, server, "what is the retry limit?", "why that number?")
+    second = server.sent[1]["messages"][1]["content"]
+    assert second.startswith(
+        "Earlier in this sitting:\n- They said: what is the retry limit?\n"
+        "  You: RETRY_LIMIT is 3.\n\nNow they say:\nwhy that number?"
+    ), second
+    assert "Earlier" not in server.sent[0]["messages"][1]["content"]
+
+
+def test_a_sitting_is_kept_beside_the_box_and_the_next_is_told_it(repo, server):
+    server.replies = [READ, act("Done", say="RETRY_LIMIT is 3.")]
+    first = code(repo, server, "what is the retry limit?")
+    kept = repo.parent / "box.rat" / "sittings.jsonl"
+    assert kept.is_file(), first.stdout + first.stderr
+    turns = [json.loads(s) for s in kept.read_text().splitlines()]
+    assert len(turns) == 1
+    t = turns[0]
+    assert t["said"] == "what is the retry limit?" and t["reply"] == "RETRY_LIMIT is 3."
+    assert [a[0] for a in t["acts"]] == ["Read"] and t["changed"] == []
+    assert t["code"] == 0 and t["model"] == "gemma3:4b"
+    assert not (repo / "sittings.jsonl").exists(), (
+        "the record is the box's, not the repo's"
+    )
+
+    server.replies = [act("Done", say="Because net.py says so.")]
+    got = code(repo, server, "/status", "why that number?")
+    assert "1 turn, ended " in got.stdout, got.stdout
+    opening = server.sent[-1]["messages"][1]["content"]
+    assert opening.startswith("You have spoken with them before, in this repository")
+    assert ("- They said: what is the retry limit?\n  You: RETRY_LIMIT is 3.\n\n"
+            "Now they say:\nwhy that number?") in opening  # fmt: skip
+    assert len(kept.read_text().splitlines()) == 2
+
+
+def test_what_was_asked_last_time_is_answered_by_code_from_the_record(repo, server):
+    server.replies = [act("Done", say="RETRY_LIMIT is 3.")]
+    code(repo, server, "what is the retry limit?")
+    asked = len(server.sent)
+    got = code(repo, server, "what did I ask you last time?")
+    assert len(server.sent) == asked, "no model asked"
+    assert "  record the sittings kept beside the box, read by code" in got.stdout
+    assert "  answer Last time (" in got.stdout
+    assert "- you said: what is the retry limit?" in got.stdout
+    assert "RETRY_LIMIT is 3." in got.stdout
+    # code's answer about the record isn't itself carried: the next asks of
+    # the sitting before it still
+    got = code(repo, server, "what did we do last time?")
+    assert "- you said: what is the retry limit?" in got.stdout, got.stdout
+
+
+def test_earlier_in_this_sitting_is_answered_from_this_sitting(repo, server):
+    server.replies = [act("Done", say="RETRY_LIMIT is 3.")]
+    got = code(repo, server, "what is the retry limit?", "what did I ask before?")
+    assert "  answer Earlier in this sitting:" in got.stdout
+    assert len(server.sent) == 1
+
+
+def test_a_reply_that_did_not_stand_is_not_carried(repo, server):
+    server.replies = [act("Done", say="RETRY_LIMIT is 3.")]
+    code(repo, server, "what is the retry limit?")
+    server.replies = [act("Done", say="I'm sorry, but I don't have a record of that.")]
+    code(repo, server, "and the timeout?")
+    server.replies = [act("Done", say="It is in net.py.")]
+    code(repo, server, "where is it set?")
+    opening = server.sent[-1]["messages"][1]["content"]
+    assert "RETRY_LIMIT is 3." in opening, "the last sitting that stood"
+    assert "I'm sorry" not in opening
+    kept = (repo.parent / "box.rat" / "sittings.jsonl").read_text().splitlines()
+    assert [json.loads(s)["stood"] for s in kept] == [True, False, True]
+
+
+def test_forget_drops_the_last_sitting(repo, server):
+    server.replies = [act("Done", say="RETRY_LIMIT is 3.")]
+    code(repo, server, "what is the retry limit?")
+    server.replies = [act("Done", say="Hello.")]
+    got = code(repo, server, "/forget", "hello")
+    assert "  forgot the last sitting" in got.stdout
+    assert "spoken with them before" not in server.sent[-1]["messages"][1]["content"]
+
+
+def test_ask_serves_the_boxs_passages_and_a_cite_never_served_is_struck(repo, server):
+    server.replies = [
+        act("Ask", question="retry limit"),
+        act("Done", say="It is 3 [src/net.py:1]."),
+        act("Done", say="It is 3 [src/other.py:9]."),
+    ]
+    got = code(repo, server, "what is the retry limit?", "and where else?")
+    assert "  served " in got.stdout and "src/net.py:1" in got.stdout
+    assert "[src/net.py:1]" in told(server, 1), "the passage, cited by where"
+    assert "  answer It is 3 [src/net.py:1]." in got.stdout
+    assert "  struck it cites src/other.py:9, which it wasn't served this sitting" in got.stdout  # fmt: skip
+    assert "  answer It is 3 [src/other.py:9]" not in got.stdout
