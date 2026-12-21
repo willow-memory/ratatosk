@@ -27,6 +27,19 @@
   "seconds": 2400.0
  },
  {
+  "name": "sympy__sympy-24066",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 6,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_24062"
+  ],
+  "handed": false,
+  "seconds": 2400.0
+ },
+ {
   "name": "sympy__sympy-24152",
   "resolved": false,
   "ended": "timed out",
