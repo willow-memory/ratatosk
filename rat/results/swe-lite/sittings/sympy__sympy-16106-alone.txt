@@ -1,0 +1,11 @@
+  card   steps 25, stuck after 4, flips 2, mend lines 3, fix runs 3, test memory 7.9 GiB
+  window 8192 tokens (its server, llama-cpp-python's refusal of a chat longer than its window): replies up to 2048, 6 steps kept whole, reads up to 6,000 characters
+rat code in /tmp/swe-xr8tes01/repo, coder7b at http://127.0.0.1:8084/v1.
+A task a line; an empty line ends it.
+>   look   3 places hold its words
+  tests  ISSUE.md: nothing to check.
+  tests  sympy/printing/tests/test_mathml.py compiles; 1 test file reaches it (sympy/printing/tests/test_mathml.py), and failed:
+  thinks The tests are failing because the MathML output does not match the expected format. The issue is likely in how the MathMLPrinter handles certain expressions.
+  read   /dev/shm/gerrit/venv/stable-3.5/lib/python3.5/site-packages/sympy/printing/mathml.py
+  answer Please provide a valid path within the repository.
+> 
