@@ -1,5 +1,18 @@
 [
  {
+  "name": "sympy__sympy-11870",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_sinc"
+  ],
+  "handed": false,
+  "seconds": 258.9
+ },
+ {
   "name": "sympy__sympy-15346",
   "resolved": false,
   "ended": "ended",
