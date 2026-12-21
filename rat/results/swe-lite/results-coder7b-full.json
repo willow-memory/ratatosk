@@ -13,6 +13,19 @@
   "seconds": 283.0
  },
  {
+  "name": "sympy__sympy-13915",
+  "resolved": false,
+  "ended": "no answer",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Mul_does_not_cancel_infinities"
+  ],
+  "handed": false,
+  "seconds": 256.5
+ },
+ {
   "name": "sympy__sympy-15346",
   "resolved": false,
   "ended": "ended",
