@@ -1,5 +1,18 @@
 [
  {
+  "name": "sympy__sympy-15346",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_15129_trigsimp_methods"
+  ],
+  "handed": false,
+  "seconds": 240.5
+ },
+ {
   "name": "sympy__sympy-24152",
   "resolved": false,
   "ended": "done",
