@@ -91,6 +91,19 @@
   "seconds": 315.9
  },
  {
+  "name": "sympy__sympy-18698",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_factor_terms"
+  ],
+  "handed": false,
+  "seconds": 56.0
+ },
+ {
   "name": "sympy__sympy-20049",
   "resolved": false,
   "ended": "done",
