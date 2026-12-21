@@ -441,6 +441,7 @@ class Seat:
         self.ran = 0
         self.asked, self.note = False, ""
         self.served: set[str] = set()  # each passage served this sitting, by where
+        self.steps_given = 0  # --steps, when given: it wins over any card
         self.thread: list[
             tuple[str, str]
         ] = []  # each earlier turn: the line, what came of it
@@ -658,7 +659,7 @@ class Seat:
             and sys.stdout.isatty()
         )
 
-    def switch(self, args: list[str]) -> None:
+    def switch(self, args: list[str], at: str = "") -> None:
         """/model: list what runs here and the cards beside the box, or move
         the sitting to another model, as its card sets or as rat's own."""
         running = self.servers()
@@ -683,7 +684,7 @@ class Seat:
                 elif choices[got][0] == self.model and choices[got][2] == self.url:
                     self.say(f"  model  kept {self.model}: it is the one running")
                 else:
-                    self.switch([choices[got][0]])
+                    self.switch([choices[got][0]], at=choices[got][2])
                 return
             for server, url, offers in running:
                 for m in offers:
@@ -712,7 +713,9 @@ class Seat:
         if why:
             self.say(f"  not    {why}")
             return
-        server, url = on[0]
+        server, url = next(
+            ((s, u) for s, u in on if u == at), on[0]
+        )  # the row picked, if one was
         self.model, self.url, self.fmt = want, url, 0
         self.set_by(card, named)
         self.say(f"  model  now {want} on {server} at {url}, "
@@ -720,7 +723,7 @@ class Seat:
 
     def set_by(self, card: dict, name: str) -> None:
         """The seat's settings as CARD sets them, rat's own where it doesn't."""
-        self.steps = card.get("steps", 25)
+        self.steps = self.steps_given or card.get("steps", 25)  # --steps still wins
         self.stuck = card.get("stuck after", 4)
         self.flip_limit = card.get("flips", FLIPS)
         self.small = card.get("mend lines", SMALL)
@@ -765,10 +768,11 @@ class Seat:
             return (
                 "Nothing in the repository holds those words. Try other words, or Glob."
             )
-        return "\n\n".join(
-            f"{s['where']}\n{tools.clip(s['text'], 600)}"
-            for s in served[: self.sizes["first"]]
-        )
+        shown = served[: self.sizes["first"]]
+        self.served.update(
+            s["where"] for s in shown if s.get("where")
+        )  # cited, it holds
+        return "\n\n".join(f"{s['where']}\n{tools.clip(s['text'], 600)}" for s in shown)
 
     def look(self, task: str) -> str:
         """What the model reads before its first step, all found by code:
@@ -1964,6 +1968,7 @@ def main(argv: list[str]) -> int:
         seat.say = view.Cli()  # a coding CLI's look; piped, the plain lines
     whose = f" ({named}'s card)" if named else ""
     seat.whose, seat.where = whose, where
+    seat.steps_given = int(o["--steps"]) if "--steps" in o else 0
     if not hasattr(seat.say, "welcome"):  # the CLI's welcome holds these rows
         seat.say(said_settings(seat, whose, where))
     return seat.sit()

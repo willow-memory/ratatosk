@@ -164,7 +164,7 @@ class Cli:
             self.under(rest, "31")
         elif label == "next":
             self.out(self.dim("  ⎿  " + rest))
-        elif self.mending and label.split()[0] in TRY:
+        elif self.mending and label and label.split()[0] in TRY:
             self.out(self.dim("     · " + s.strip()))
         else:
             self.under(s.strip())
@@ -258,7 +258,7 @@ class Cli:
             getattr(keys, "close", lambda: None)()  # the terminal as it was
 
     def choose(self, title, rows, at, keys, write):
-        tall = max(3, min(len(rows), shutil.get_terminal_size((80, 24)).lines - 6))
+        tall = max(1, min(len(rows), shutil.get_terminal_size((80, 24)).lines - 6))
         drawn = 0
         while True:
             top = min(max(0, at - tall // 2), max(0, len(rows) - tall))

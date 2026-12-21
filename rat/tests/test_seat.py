@@ -1349,7 +1349,9 @@ def test_a_card_is_made_from_an_ollama_tag_and_runs_that_tag(
     card = runtime.card_of(box, weights)
     text = card.read_text()
     assert "serves: tiny:1b" in text and "runs: http://127.0.0.1:11434/v1" in text
-    assert "name: tiny" in text, "the header's own name stands"
+    assert "name: tiny:1b" in text and "name: tiny\n" not in text, (
+        "a tag's card goes by its tag: two tags of one model are two rows"
+    )
     again = rat("model", "add", "--box", box, "--ollama", "all")
     assert "tiny:1b: has a card already" in again.stdout
     card.write_text(text.replace("-->", "steps: 2\n-->", 1))
@@ -1728,3 +1730,96 @@ def test_ask_serves_the_boxs_passages_and_a_cite_never_served_is_struck(repo, se
     assert "  answer It is 3 [src/net.py:1]." in got.stdout
     assert "  struck it cites src/other.py:9, which it wasn't served this sitting" in got.stdout  # fmt: skip
     assert "  answer It is 3 [src/other.py:9]" not in got.stdout
+
+
+def test_a_passage_search_gave_may_be_cited(repo, monkeypatch):
+    """Search serves the box's passages as Ask does: a reply citing one is
+    not struck as never served."""
+    s = a_seat(repo, seat_root())
+    monkeypatch.setattr(s.rt, "read", lambda box, words: {
+        "state": "served", "served": [{"where": "src/tally.py:1", "text": "def total(xs):"}]})  # fmt: skip
+    assert "src/tally.py:1" in s.places("total")
+    assert s.struck("Done: total sums them [src/tally.py:1]") == []
+    assert s.struck("Done [src/other.py:9]") == ["src/other.py:9"], "still struck"
+
+
+def test_the_row_picked_is_the_server_moved_to(repo, monkeypatch):
+    """Two servers offer one name: the one picked is the one the sitting
+    moves to, not the first that offers it."""
+    s = a_seat(repo, seat_root())
+    said: list[str] = []
+
+    class Say:
+        def __call__(self, text=""):
+            said.append(text)
+
+        def pick(self, title, rows, at):
+            return 3  # llama on 8080 offers m, coder; ollama on 11434 offers m, coder
+
+    s.say = Say()
+    monkeypatch.setattr(s, "picking", lambda: True)
+    monkeypatch.setattr(s, "servers", lambda: [
+        ("llama.cpp", "http://127.0.0.1:8080/v1", ["m", "coder"]),
+        ("ollama", "http://127.0.0.1:11434/v1", ["m", "coder"])])  # fmt: skip
+    monkeypatch.setattr(s.rt, "ollama_tags", lambda root=None: {})
+    s.command("/model")
+    assert (s.model, s.url) == ("coder", "http://127.0.0.1:11434/v1"), said[-1]
+
+
+def test_steps_given_on_the_command_line_outlast_a_model_switch(repo):
+    """--steps wins over any card, after /model as before it."""
+    s = a_seat(repo, seat_root())
+    s.steps_given = 60
+    s.set_by({"steps": 10}, "tiny")
+    assert s.steps == 60
+    s.steps_given = 0
+    s.set_by({}, "")
+    assert s.steps == 25
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no resource module")
+def test_a_cap_above_a_hard_limit_already_set_holds_to_that_limit(tmp_path):
+    """Under a shell's ulimit -v lower than the cap, the run still runs, held
+    to the lower limit, not refused in setrlimit."""
+    child = (
+        "import resource, subprocess, sys\n"
+        f"sys.path.insert(0, {str(ROOT)!r})\n"
+        "import runtime\n"
+        "resource.setrlimit(resource.RLIMIT_AS, (4 * 1024**3, 4 * 1024**3))\n"
+        "got = subprocess.run([sys.executable, '-c', 'print(\"ran\")'], capture_output=True, text=True,\n"
+        "                     **runtime.capped(64 * 1024**3))\n"
+        "print(got.returncode, got.stdout.strip())\n"
+    )
+    got = subprocess.run([sys.executable, "-c", child], capture_output=True, text=True, check=False)  # fmt: skip
+    assert got.stdout.strip() == "0 ran", got.stdout + got.stderr
+
+
+def test_two_tags_of_one_model_are_two_cards_each_on_the_record(
+    repo, tmp_path, server, monkeypatch
+):
+    """A q4 and a q8 of one model share the header's name: each tag's card
+    goes by its tag, so adding both leaves both usable."""
+    import hashlib
+
+    weights = ollama_store(tmp_path, monkeypatch)
+    body = weights.read_bytes() + b"\0" * 8  # another file, the same header
+    q8 = weights.with_name("sha256-" + hashlib.sha256(body).hexdigest())
+    q8.write_bytes(body)
+    m = (
+        tmp_path
+        / "ollama"
+        / "manifests"
+        / "registry.ollama.ai"
+        / "library"
+        / "tiny"
+        / "1b-q8"
+    )
+    layer = {"mediaType": "application/vnd.ollama.image.model", "digest": q8.name.replace("-", ":", 1)}  # fmt: skip
+    m.write_text(json.dumps({"layers": [layer]}))
+    box = repo.parent / "box"
+    got = rat("model", "add", "--box", box, "--ollama", "all")
+    assert got.returncode == 0, got.stdout + got.stderr
+    for tag in ("tiny:1b", "tiny:1b-q8"):
+        server.replies = [DONE]
+        got = code(repo, server, "wander", model=tag)
+        assert f"({tag}'s card)" in got.stdout, (tag, got.stdout + got.stderr)

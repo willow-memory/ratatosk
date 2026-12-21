@@ -142,3 +142,24 @@ def test_a_long_list_scrolls_with_the_choice(monkeypatch):
     assert (
         "  ❯ m14" in drawn[-1] and "m0\r" not in drawn[-1] and "15 of 15" in drawn[-1]
     )
+
+
+def test_a_list_shorter_than_three_is_chosen_from():
+    """One model offered, or two: the list is as long as its rows."""
+    drawn: list[str] = []
+    cli = view.Cli(color=False)
+    assert (
+        cli.pick("Switch model", ["only"], 0, keys=["enter"], write=drawn.append) == 0
+    )
+    assert cli.pick("t", ["a", "b"], 0, keys=["down", "enter"], write=drawn.append) == 1
+
+
+def test_fixs_trail_under_a_mend_draws_and_doesnt_stop_the_sitting():
+    """fix's suspects are said nine spaces in, with nothing in the label's
+    column: drawn as a line under, not taken for a try."""
+    out = drawn(
+        "rat fix in src/tally.py",
+        "         0.85  total in src/tally.py:3 (ran by 1 failing, 0 passing)",
+        "  done   The task is done.",
+    )
+    assert any("0.85  total in src/tally.py:3" in line for line in out), out

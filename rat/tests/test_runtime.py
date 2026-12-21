@@ -320,3 +320,23 @@ def test_serve_starts_again_a_server_the_machine_killed(tmp_path):
     py.write_text('#!/bin/sh\nif [ "$1" = "-c" ]; then exit 0; fi\nkill -9 $$\n')
     got = rat("serve", weights, "--python", py)
     assert "killed 4 times; not started again" in got.stdout and got.returncode == 137
+
+
+def test_the_passages_an_answer_cites_are_numbered_as_it_was_sent_them(
+    monkeypatch, capsys
+):
+    """openai-compatible numbers the passages with echoes left out, so [1]
+    is the first one not an echo; a cite on any line of the reply counts."""
+    from pathlib import Path
+
+    import runtime
+
+    monkeypatch.setattr(runtime, "read", lambda box, q: {"served": [
+        {"where": "a.md:1", "text": "echo", "echo": True},
+        {"where": "b.md:2", "text": "the one sent first"},
+        {"where": "c.md:3", "text": "the one sent second"}]})  # fmt: skip
+    runtime.cited(Path("box"), "q", "stepped: tiny\nX is so [1], and Y [2].\n")
+    out = capsys.readouterr().out
+    assert "cites  [1] b.md:2  the one sent first" in out
+    assert "cites  [2] c.md:3  the one sent second" in out
+    assert "a.md:1" not in out

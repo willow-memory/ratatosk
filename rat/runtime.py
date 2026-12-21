@@ -209,7 +209,10 @@ def capped(limit: int | None) -> dict:
         return {}
 
     def hold():
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        # under a hard limit already lower (a shell's ulimit -v), that one holds
+        _, hard = resource.getrlimit(resource.RLIMIT_AS)
+        most = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
+        resource.setrlimit(resource.RLIMIT_AS, (most, hard))
 
     return {"preexec_fn": hold}
 
@@ -799,9 +802,14 @@ def add_card(box: Path, weights: Path, runs: str | None, name: str = "") -> int:
     )
     text = card.read_text(encoding="utf-8")
     head = text.split("-->", 1)[0]
-    if name and not re.search(r"^name: (?!not in the header)", head, re.M):
-        # a file whose header names no model: the tag that serves it does
-        text = re.sub(r"^name: not in the header\n", "", text, count=1, flags=re.M)
+    if name:
+        # an Ollama tag's card goes by the tag: two tags of one model (a q4 and
+        # a q8) share the header's name, and model-card keeps one row a name
+        text = (
+            re.sub(r"^name: .*\n", "", text, count=1, flags=re.M)
+            if re.search(r"^name: ", head, re.M)
+            else text
+        )
         more += f"name: {name}\n"
     if more:
         card.write_text(text.replace("-->", f"{more}-->", 1), encoding="utf-8")
@@ -1105,11 +1113,11 @@ def cited(box: Path, question: str, out: str) -> None:
     you judge it by before you seal, since a passage's own words can answer
     another question. The kernel serves the same passages for the same words,
     so these are the ones the model was given."""
-    lines = out.splitlines()
-    nums = list(dict.fromkeys(int(n) for n in CITE.findall(lines[0]))) if lines else []
+    nums = list(dict.fromkeys(int(n) for n in CITE.findall(out)))
     if not nums:
         return
-    served = read(box, question).get("served", [])  # through privacy, as ask's
+    # through privacy, as ask's; numbered as openai-compatible numbers them, echoes left out
+    served = [s for s in read(box, question).get("served", []) if not s.get("echo")]
     for n in nums:
         if 1 <= n <= len(served):
             p = served[n - 1]
