@@ -39,6 +39,19 @@
   "seconds": 256.5
  },
  {
+  "name": "sympy__sympy-14774",
+  "resolved": false,
+  "ended": "no answer",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_latex_functions"
+  ],
+  "handed": false,
+  "seconds": 216.9
+ },
+ {
   "name": "sympy__sympy-15346",
   "resolved": false,
   "ended": "ended",
