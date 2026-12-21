@@ -39,6 +39,19 @@
   "seconds": 339.2
  },
  {
+  "name": "sympy__sympy-16106",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_print_IndexedBase"
+  ],
+  "handed": false,
+  "seconds": 114.9
+ },
+ {
   "name": "sympy__sympy-17022",
   "resolved": false,
   "ended": "timed out",
