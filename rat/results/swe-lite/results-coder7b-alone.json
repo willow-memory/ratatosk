@@ -13,6 +13,19 @@
   "seconds": 240.5
  },
  {
+  "name": "sympy__sympy-17022",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_NumPyPrinter"
+  ],
+  "handed": false,
+  "seconds": 386.1
+ },
+ {
   "name": "sympy__sympy-22840",
   "resolved": false,
   "ended": "done",
