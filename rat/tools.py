@@ -111,6 +111,22 @@ def glob(repo: Path, pattern: str) -> str:
     return "\n".join(names[:NAMES]) + more
 
 
+def dedented(old: str, new: str, indent: str) -> str:
+    """NEW as it goes at INDENT: a model that copied OLD's lines without
+    their leading INDENT wrote NEW the same way, every line short of it
+    (2026-12-23: a 7B's new body for a method landed at the class's depth,
+    and the file no longer compiled). Its lines after the first gain INDENT
+    then; a NEW whose later lines already hold it is left as it is."""
+    later = [s for s in new.splitlines()[1:] if s.strip()]
+    olds = [s for s in old.splitlines()[1:] if s.strip()]
+    if not later or any(s.startswith(indent) for s in olds):
+        return new
+    if all(s.startswith(indent) for s in later):
+        return new
+    lines = new.split("\n")
+    return "\n".join(lines[:1] + [indent + s if s.strip() else s for s in lines[1:]])
+
+
 def edited(repo: Path, path: str, old: str, new: str) -> tuple[str | None, str]:
     """(the file's text after the edit, "") or (None, why it can't be made)."""
     p = inside(repo, path)
@@ -150,7 +166,7 @@ def edited(repo: Path, path: str, old: str, new: str) -> tuple[str | None, str]:
     indent = text[start:at]
     if ends and indent and not indent.strip() and not old[:1].isspace():
         lead = "" if new[:1].isspace() or not new else indent
-        return text[:start] + lead + new + text[end:], ""
+        return text[:start] + lead + dedented(old, new, indent) + text[end:], ""
     whole = (at == 0 or text[at - 1] == "\n") and ends
     if not whole:
         return None, problem("old must be whole lines: it starts or ends inside a line.",

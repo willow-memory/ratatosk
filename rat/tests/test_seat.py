@@ -1848,3 +1848,41 @@ def test_a_first_look_longer_than_the_window_gives_way(repo):
     assert s.weight(out) + 200 <= 2000
     assert "the rest of the first look is left out" in out[1]["content"]
     assert s.first == "word " * 5000
+
+
+def test_a_block_copied_without_its_indent_goes_back_at_it(tmp_path):
+    """The 7B copies a method's def line without its four spaces and writes
+    the new def and body as if it stood at column 0: every new line goes
+    back at the method's depth, and the file compiles. A block whose later
+    lines already hold the depth is left as it is."""
+    import tools
+
+    def edit(new):
+        (tmp_path / "f.py").write_text(
+            "class A:\n    def f(self):\n        return 1\n"
+        )
+        return tools.edited(tmp_path, "f.py", "def f(self):", new)
+
+    got, why = edit("def g(self):\n    return 2\n\ndef f(self):")
+    assert why == "" and got == (
+        "class A:\n    def g(self):\n        return 2\n\n    def f(self):\n"
+        "        return 1\n"
+    )
+    compile(got, "f.py", "exec")
+    kept, _ = edit("def g(self):\n        return 2\n\n    def f(self):")
+    assert kept == got
+
+
+def test_an_edit_that_breaks_a_file_that_compiled_is_refused(tmp_path):
+    """An edit leaving a compiling .py unable to compile is not made, and
+    the model is told where; a file that never compiled can still change."""
+    import seat
+
+    p = tmp_path / "f.py"
+    p.write_text("def f():\n    return 1\n")
+    why = seat.breaks(p, "def f():\nreturn 1\n")
+    assert "unable to compile at line 2" in why
+    assert seat.breaks(p, "def f():\n    return 2\n") == ""
+    p.write_text("def f(:\n")
+    assert seat.breaks(p, "def f(:\n  x\n") == ""
+    assert seat.breaks(tmp_path / "notes.txt", "def f(:") == ""

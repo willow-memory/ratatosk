@@ -1255,6 +1255,9 @@ class Seat:
                 return self.missed(p, a["path"], a["old"])
             if after is None:
                 return why
+            broke = breaks(p, after)
+            if broke:
+                return broke
             blocked, notes = self.before("Edit", given)
             if blocked:
                 return blocked
@@ -1878,6 +1881,27 @@ def added_lines(before: str, after: str) -> set[str]:
     """The lines an edit put in, stripped: where the mend looks first."""
     d = difflib.ndiff(before.splitlines(), after.splitlines())
     return {s[2:].strip() for s in d if s.startswith("+ ") and s[2:].strip()}
+
+
+def breaks(p: Path, after: str) -> str:
+    """Why AFTER, a Python file's text, can't stand where its text now
+    compiles: the edit is refused, not made, so no test runs over a file
+    that can't be imported (2026-12-23: a 7B's edit lost a method's
+    indent, it said Done, and fix could run no test). "" when it can."""
+    if p.suffix != ".py":
+        return ""
+    try:
+        compile(p.read_text(encoding="utf-8"), str(p), "exec")
+    except (SyntaxError, ValueError):
+        return ""  # it didn't compile before either: not this edit's doing
+    try:
+        compile(after, str(p), "exec")
+    except (SyntaxError, ValueError) as e:
+        at = f" at line {e.lineno}" if getattr(e, "lineno", None) else ""
+        return tools.problem(f"That edit would leave {p.name} unable to compile{at}: "
+                             f"{getattr(e, 'msg', e)}. It wasn't made.",
+                             "Keep each line's indent as Read shows it.")  # fmt: skip
+    return ""
 
 
 def test_files(repo: Path) -> list[str]:
