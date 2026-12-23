@@ -12,6 +12,7 @@ ROW = {
     "test_patch": "--- a/sympy/core/tests/test_a.py\n+++ b/sympy/core/tests/test_a.py\n@@ -1 +1 @@\n",
     "FAIL_TO_PASS": '["test_new"]',
     "PASS_TO_PASS": ["test_old"],
+    "problem_statement": "Add gives\n  the wrong answer.",
 }
 
 
@@ -33,4 +34,5 @@ def test_the_task_names_the_tests_and_keeps_them():
     assert (
         "ISSUE.md" in t and "Don't change sympy/core/tests/test_a.py or ISSUE.md" in t
     )
+    assert "The issue they test: Add gives the wrong answer." in t
     assert "\n" not in t, "typed at one prompt"
