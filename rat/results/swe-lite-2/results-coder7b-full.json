@@ -1,0 +1,113 @@
+[
+ {
+  "name": "sympy__sympy-11870",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 4,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_sinc"
+  ],
+  "handed": true,
+  "seconds": 2400.0
+ },
+ {
+  "name": "sympy__sympy-13915",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Mul_does_not_cancel_infinities"
+  ],
+  "handed": false,
+  "seconds": 482.9
+ },
+ {
+  "name": "sympy__sympy-15346",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_15129_trigsimp_methods"
+  ],
+  "handed": false,
+  "seconds": 645.7
+ },
+ {
+  "name": "sympy__sympy-17022",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_NumPyPrinter"
+  ],
+  "handed": false,
+  "seconds": 296.4
+ },
+ {
+  "name": "sympy__sympy-22840",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_cse_MatrixSymbol",
+   "test_multidim_c_argument_cse"
+  ],
+  "handed": false,
+  "seconds": 105.0
+ },
+ {
+  "name": "sympy__sympy-24066",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_24062"
+  ],
+  "handed": false,
+  "seconds": 566.6
+ },
+ {
+  "name": "sympy__sympy-24152",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_tensor_product_expand"
+  ],
+  "handed": false,
+  "seconds": 210.6
+ },
+ {
+  "name": "sympy__sympy-24213",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 4,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_Quantity_definition",
+   "test_quantity_abs",
+   "test_check_unit_consistency",
+   "test_factor_and_dimension",
+   "test_deprecated_quantity_methods",
+   "test_issue_20288",
+   "test_issue_24062"
+  ],
+  "handed": true,
+  "seconds": 2400.1
+ }
+]
