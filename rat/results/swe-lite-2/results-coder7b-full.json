@@ -13,6 +13,20 @@
   "seconds": 2400.0
  },
  {
+  "name": "sympy__sympy-13480",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 5,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_coth",
+   "test_simplifications"
+  ],
+  "handed": true,
+  "seconds": 2400.0
+ },
+ {
   "name": "sympy__sympy-13915",
   "resolved": false,
   "ended": "ended",
@@ -76,6 +90,38 @@
   ],
   "handed": false,
   "seconds": 298.7
+ },
+ {
+  "name": "sympy__sympy-18698",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 1,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_factor_terms",
+   "test_sqf"
+  ],
+  "handed": true,
+  "seconds": 2400.0
+ },
+ {
+  "name": "sympy__sympy-20049",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 4,
+  "yes": 3,
+  "tests_kept": true,
+  "short": [
+   "test_auto_point_vel",
+   "test_auto_point_vel_multiple_point_path",
+   "test_auto_vel_dont_overwrite",
+   "test_auto_point_vel_shortest_path",
+   "test_point_a1pt_theorys",
+   "test_point_funcs"
+  ],
+  "handed": true,
+  "seconds": 2400.0
  },
  {
   "name": "sympy__sympy-20442",
