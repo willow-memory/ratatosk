@@ -1858,9 +1858,7 @@ def test_a_block_copied_without_its_indent_goes_back_at_it(tmp_path):
     import tools
 
     def edit(new):
-        (tmp_path / "f.py").write_text(
-            "class A:\n    def f(self):\n        return 1\n"
-        )
+        (tmp_path / "f.py").write_text("class A:\n    def f(self):\n        return 1\n")
         return tools.edited(tmp_path, "f.py", "def f(self):", new)
 
     got, why = edit("def g(self):\n    return 2\n\ndef f(self):")
