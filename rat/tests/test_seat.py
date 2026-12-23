@@ -420,17 +420,20 @@ def test_what_failed_is_handed_back_and_only_that(repo, server):
     assert "test session starts" not in words
 
 
-def test_an_edit_that_doesnt_compile_is_said_and_no_test_runs(repo, server):
+def test_an_edit_that_doesnt_compile_is_said_and_never_made(repo, server):
+    """An edit that would leave a compiling file unable to compile is
+    refused before it is asked, with the line it breaks; no test runs over
+    it, and the file is as it was."""
     tested(repo)
+    before = (repo / "src/net.py").read_text()
     broken = act(
         "Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = = 5"
     )
     server.replies = [READ, broken, DONE]
-    code(repo, server, "raise the retry limit to 5", "y")
-    assert (
-        "src/net.py doesn't compile, so no test was run:\nsrc/net.py:1: invalid syntax"
-        in told(server)
-    )
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert "net.py unable to compile at line 1" in told(server, 2)
+    assert "allow?" not in got.stdout
+    assert (repo / "src/net.py").read_text() == before
 
 
 def test_an_edit_that_changes_nothing_is_never_asked(repo, server):
