@@ -60,6 +60,8 @@ SITTING = 2400
 TESTS = 900
 STEPS = "25"
 ISSUE = "ISSUE.md"
+#: the most characters of an issue put in the task
+ISSUE_MOST = 2000
 #: a pytest -rA summary line: PASSED path::name, FAILED path::name - why
 SAID = re.compile(r"^(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) (\S+)", re.M)
 
@@ -90,9 +92,11 @@ def names(row: dict, key: str) -> list[str]:
 
 def task_text(row: dict) -> str:
     files = ", ".join(tests_of(row))
-    return (f"Fix the issue {ISSUE} describes. The tests in {files} hold what is wanted, "
-            f"and some of them fail now: change the code so they pass. "
-            f"Don't change {files} or {ISSUE}.")  # fmt: skip
+    # the issue's words in the task itself: told to "fix the issue ISSUE.md
+    # describes", the 7B edited ISSUE.md first in most sittings (2026-12-21)
+    issue = " ".join(row["problem_statement"].split())[:ISSUE_MOST]
+    return (f"Change the code so the tests in {files} pass; some of them fail now. "
+            f"Don't change {files} or {ISSUE}. The issue they test: {issue}")  # fmt: skip
 
 
 def git(repo: Path, *args, **kw) -> subprocess.CompletedProcess:

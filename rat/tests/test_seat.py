@@ -1823,3 +1823,28 @@ def test_two_tags_of_one_model_are_two_cards_each_on_the_record(
         server.replies = [DONE]
         got = code(repo, server, "wander", model=tag)
         assert f"({tag}'s card)" in got.stdout, (tag, got.stdout + got.stderr)
+
+
+def test_fix_takes_the_tests_the_task_names_not_every_test_file(repo):
+    """A task naming its test file hands fix that file alone; one naming
+    none hands it every test file."""
+    (repo / "tests").mkdir(exist_ok=True)
+    for name in ("test_a.py", "test_b.py"):
+        (repo / "tests" / name).write_text("def test_x():\n    pass\n")
+    s = a_seat(repo, seat_root())
+    s.said_task = "Change the code so the tests in tests/test_a.py pass."
+    assert s.tests_for() == ["tests/test_a.py"]
+    s.said_task = "Make it faster."
+    assert {"tests/test_a.py", "tests/test_b.py"} <= set(s.tests_for())
+
+
+def test_a_first_look_longer_than_the_window_gives_way(repo):
+    """The opening alone over the window: its first look is cut until the
+    chat fits, and is whole again for the next ask."""
+    s = a_seat(repo, seat_root())
+    s.window, s.sizes = 2000, dict(s.sizes, reply=200)
+    s.first, s.the_plan = "word " * 5000, ""
+    out = s.chat("do it", [])
+    assert s.weight(out) + 200 <= 2000
+    assert "the rest of the first look is left out" in out[1]["content"]
+    assert s.first == "word " * 5000

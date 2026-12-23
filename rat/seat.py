@@ -1387,7 +1387,19 @@ class Seat:
         for k in range(self.sizes["kept"], 0, -1):
             out = self.chat_of(task, steps, k)
             if self.weight(out) + self.sizes["reply"] <= self.window:
+                return out
+        # one step kept is still too long: the first look gives way, its end
+        # first, else the server refuses the chat whole (2026-12-21: 5 of 20
+        # SWE-bench sittings never reached the model)
+        first = self.first
+        while len(self.first) > 200:
+            over = self.weight(out) + self.sizes["reply"] - self.window
+            if over <= 0:
                 break
+            cut = max(200, len(self.first) - max(400, 4 * over))
+            self.first = self.first[:cut] + "\n[the rest of the first look is left out]"
+            out = self.chat_of(task, steps, 1)
+        self.first = first
         return out
 
     def came_of(self) -> str:
@@ -1431,6 +1443,7 @@ class Seat:
         return out
 
     def task(self, task: str) -> int:
+        self.said_task = task
         self.seen_reads: dict = {}
         self.went, self.flips = {}, 0
         self.wrote: dict = {}  # each file written this task: its text before (None: new)
@@ -1557,7 +1570,7 @@ class Seat:
                 f"  stopped {why}" if why.startswith("after") else f"  stopped: {why}"
             )
             self.say(f"  result {self.result()}")  # a stop says what changed too
-        tests = test_files(self.repo)
+        tests = self.tests_for()
         if not (self.hands and tests):
             return 0 if quiet else 42
         import fix  # fix imports this module
@@ -1583,6 +1596,18 @@ class Seat:
         self.rt.keep_mirror(self.box, self.repo)
         self.seen_reads = {}
         return code
+
+    def tests_for(self) -> list[str]:
+        """The tests fix takes: the test files the task names, when it
+        names any; else every test file. Every file of a big repository's
+        tests is hours (2026-12-21: sympy's ran each SWE-bench sitting to its
+        40 minutes after the model said done)."""
+        named = []
+        for w in NAMED.findall(getattr(self, "said_task", "")):
+            p = tools.inside(self.repo, w.strip(".,:;'\""))
+            if p is not None and p.is_file() and is_test(p.relative_to(self.repo)):
+                named.append(p.relative_to(self.repo).as_posix())
+        return list(dict.fromkeys(named)) or test_files(self.repo)
 
     def sit(self) -> int:
         if hasattr(self.say, "welcome"):
