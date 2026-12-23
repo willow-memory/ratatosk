@@ -161,8 +161,11 @@ def sit(argv: list, task: str, timeout: int = SITTING) -> tuple[str, str, int]:
     """(what the seat printed, how the sitting ended, how many y were typed):
     the task typed at the first prompt, y at every allow, an empty line at
     the next prompt, which ends it."""
+    # its own process group, so a timeout ends the tests it started too
+    # (2026-12-23: a killed seat's pytest ran on a minute into the next task)
+    group = {"start_new_session": True} if os.name == "posix" else {}
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, cwd=HERE)  # fmt: skip
+                         stderr=subprocess.STDOUT, cwd=HERE, **group)  # fmt: skip
     out, prompts, yes, began = "", 0, 0, time.monotonic()
     how = "ended"
     try:
@@ -190,6 +193,11 @@ def sit(argv: list, task: str, timeout: int = SITTING) -> tuple[str, str, int]:
         if p.poll() is None:
             p.kill()
         p.wait()
+        if group:
+            try:
+                os.killpg(p.pid, 9)
+            except (ProcessLookupError, PermissionError):
+                pass  # nothing of the sitting is left
     return out, how, yes
 
 
