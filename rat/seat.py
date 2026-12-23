@@ -785,6 +785,7 @@ class Seat:
             f"  {'look':<7}{n or 'no'} place{'' if n == 1 else 's'} hold its words"
         )
         parts = [f"Where the repository holds its words:\n\n{first}"]
+        self.failing_named: list[str] = []
         named = []
         for w in NAMED.findall(task):
             p = tools.inside(self.repo, w.strip(".,:;'\""))
@@ -810,6 +811,8 @@ class Seat:
             self.say(f"  tests  {said.splitlines()[0][:140]}")
             parts.append(f"What the tests say of {rel} now:\n{said}")
             trail += TRAIL.findall(said)
+            if is_test(p.relative_to(self.repo)) and "failed" in said.splitlines()[0]:
+                self.failing_named.append(rel)
         shown = []
         for rel in dict.fromkeys(trail):
             p = tools.inside(self.repo, rel)
@@ -1501,6 +1504,20 @@ class Seat:
                 continue
             if act["tool"] == "Done":
                 self.reply = str(act["say"])
+                failing = getattr(self, "failing_named", [])
+                if not self.tried and failing:
+                    # the task named tests that fail now, and nothing changed:
+                    # words about them are no fix (2026-12-23: 3 of 7 sittings
+                    # ended so, at 0 steps, the model saying the tests fail)
+                    if not any(r == "(changed nothing)" for _, r, _ in steps):
+                        seen = tools.problem(
+                            f"Nothing was changed, and {', '.join(failing)} fail now. "
+                            "The task asks for a change to the code they test.",
+                            "Read that code, then Edit it; Done once it is changed.")  # fmt: skip
+                        steps.append((reply, "(changed nothing)", seen))
+                        self.say("  (done, with nothing changed: sent back)")
+                        continue
+                    return self.handed("it said Done, and nothing was changed")
                 if not self.tried:  # no change was so much as asked: a reply, no result
                     return self.replied(self.reply)
                 self.say(f"  done   {act['say']}")

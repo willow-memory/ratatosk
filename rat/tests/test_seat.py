@@ -1887,3 +1887,30 @@ def test_an_edit_that_breaks_a_file_that_compiled_is_refused(tmp_path):
     p.write_text("def f(:\n")
     assert seat.breaks(p, "def f(:\n  x\n") == ""
     assert seat.breaks(tmp_path / "notes.txt", "def f(:") == ""
+
+
+def test_done_with_nothing_changed_while_the_named_tests_fail_is_sent_back(
+    repo, server
+):
+    """The task names a test file that fails now; the model says Done and
+    has changed nothing: it is sent back once, then the sitting stops as
+    a stuck one, never ending in its words as an answer."""
+    tested(repo)
+    server.replies = [DONE, DONE, DONE]
+    got = code(repo, server, "make tests/test_net.py pass")
+    assert "Nothing was changed, and tests/test_net.py fail now" in told(server, 1)
+    assert "sent back" in got.stdout
+    assert "stopped: it said Done, and nothing was changed" in got.stdout
+    assert "  answer " not in got.stdout
+    assert len(server.sent) == 2
+
+
+def test_done_with_nothing_changed_is_an_answer_when_no_named_test_fails(repo, server):
+    """A question, or a task whose named tests pass: Done with nothing
+    changed is the model's answer, as before."""
+    tested(repo)
+    (repo / "src/net.py").write_text("RETRY_LIMIT = 5\n")
+    server.replies = [DONE]
+    got = code(repo, server, "is tests/test_net.py right?")
+    assert "  answer Raised the retry limit to 5." in got.stdout
+    assert len(server.sent) == 1
