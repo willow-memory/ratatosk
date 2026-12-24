@@ -82,5 +82,29 @@
  "sympy__sympy-13647": {
   "kept": false,
   "why": "checked for the first two studies, whose sittings were read: not blind"
+ },
+ "sympy__sympy-20212": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-15678": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-17655": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-24909": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-14817": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-18087": {
+  "kept": true,
+  "why": ""
  }
 }
