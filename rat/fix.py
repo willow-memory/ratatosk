@@ -775,7 +775,13 @@ def renamed(failure: str, source: str, used: str) -> list[tuple[str, str, str]]:
     exactly one near it, the function with that one put in its place.
     (old, new, the function), one for each."""
     out = []
+    sets = names_of(source)[1]
     for kind, name, close in closest(failure, source + "\n" + used):
+        if kind == "name" and len(close) > 1:
+            # a name the function itself sets is the likeliest one meant
+            # (sympy-13480: `cotm` read just after `cothm = coth(m)`, with
+            # cot and coth near it as well)
+            close = [c for c in close if c in sets] or close
         if len(close) != 1:
             continue
         if kind == "key":

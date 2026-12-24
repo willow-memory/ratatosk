@@ -534,6 +534,13 @@ def test_more_than_one_near_name_is_left_to_the_model():
         "def f(x):\n    return lenght(x)\n",
         "len",
     ) == [("lenght", "len", "def f(x):\n    return len(x)\n")]
+    # sympy-13480: of the names near, the one the function sets is meant
+    src = (
+        "def f(m):\n    cothm = coth(m)\n    if cotm is None:\n        return cot(m)\n"
+    )
+    assert fx.renamed(
+        "E   NameError: name 'cotm' is not defined", src, "def coth(x): pass"
+    ) == [("cotm", "cothm", src.replace("if cotm", "if cothm"))]
 
 
 def test_the_same_fix_spaced_otherwise_counts_as_one(bug, server):
