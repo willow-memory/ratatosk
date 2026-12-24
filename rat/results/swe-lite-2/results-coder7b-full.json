@@ -13,6 +13,39 @@
   "seconds": 2400.0
  },
  {
+  "name": "sympy__sympy-12481",
+  "resolved": false,
+  "ended": "handed",
+  "steps": 6,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_args",
+   "test_Permutation",
+   "test_josephus",
+   "test_ranking",
+   "test_mul",
+   "test_Cycle",
+   "test_from_sequence",
+   "test_printing_cyclic"
+  ],
+  "handed": true,
+  "seconds": 1557.6
+ },
+ {
+  "name": "sympy__sympy-13146",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_evalf_bugs"
+  ],
+  "handed": false,
+  "seconds": 262.8
+ },
+ {
   "name": "sympy__sympy-13480",
   "resolved": false,
   "ended": "timed out",
@@ -22,6 +55,19 @@
   "short": [
    "test_coth",
    "test_simplifications"
+  ],
+  "handed": true,
+  "seconds": 2400.0
+ },
+ {
+  "name": "sympy__sympy-13647",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 3,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_col_insert"
   ],
   "handed": true,
   "seconds": 2400.0
@@ -38,6 +84,19 @@
   ],
   "handed": false,
   "seconds": 482.9
+ },
+ {
+  "name": "sympy__sympy-14774",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_latex_functions"
+  ],
+  "handed": false,
+  "seconds": 386.6
  },
  {
   "name": "sympy__sympy-15346",
@@ -135,6 +194,19 @@
   ],
   "handed": false,
   "seconds": 152.2
+ },
+ {
+  "name": "sympy__sympy-21614",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 6,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Derivative_kind"
+  ],
+  "handed": true,
+  "seconds": 2400.0
  },
  {
   "name": "sympy__sympy-22840",
