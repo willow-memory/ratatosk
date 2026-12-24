@@ -48,6 +48,19 @@
   "seconds": 469.2
  },
  {
+  "name": "sympy__sympy-14774",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_latex_functions"
+  ],
+  "handed": false,
+  "seconds": 370.5
+ },
+ {
   "name": "sympy__sympy-15346",
   "resolved": false,
   "ended": "ended",
@@ -141,6 +154,19 @@
   ],
   "handed": false,
   "seconds": 156.6
+ },
+ {
+  "name": "sympy__sympy-21614",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 6,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Derivative_kind"
+  ],
+  "handed": false,
+  "seconds": 275.6
  },
  {
   "name": "sympy__sympy-22840",
