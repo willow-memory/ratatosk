@@ -126,5 +126,13 @@
  "sympy__sympy-11400": {
   "kept": true,
   "why": ""
+ },
+ "sympy__sympy-12171": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-20590": {
+  "kept": true,
+  "why": ""
  }
 }
