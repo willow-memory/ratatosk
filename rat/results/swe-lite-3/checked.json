@@ -106,5 +106,25 @@
  "sympy__sympy-18087": {
   "kept": true,
   "why": ""
+ },
+ "sympy__sympy-13437": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-15011": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-14396": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-11897": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-11400": {
+  "kept": true,
+  "why": ""
  }
 }
