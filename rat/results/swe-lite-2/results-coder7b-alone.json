@@ -13,6 +13,28 @@
   "seconds": 939.6
  },
  {
+  "name": "sympy__sympy-13480",
+  "resolved": false,
+  "ended": "done",
+  "steps": 5,
+  "yes": 5,
+  "tests_kept": true,
+  "short": [
+   "test_coth",
+   "test_sinh",
+   "test_sinh_series",
+   "test_cosh",
+   "test_cosh_series",
+   "test_tanh",
+   "test_tanh_series",
+   "test_coth_series",
+   "test_csch",
+   "test_csch_series"
+  ],
+  "handed": false,
+  "seconds": 1220.0
+ },
+ {
   "name": "sympy__sympy-13915",
   "resolved": false,
   "ended": "ended",
@@ -76,6 +98,19 @@
   ],
   "handed": false,
   "seconds": 284.8
+ },
+ {
+  "name": "sympy__sympy-18698",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_factor_terms"
+  ],
+  "handed": false,
+  "seconds": 89.3
  },
  {
   "name": "sympy__sympy-20049",
