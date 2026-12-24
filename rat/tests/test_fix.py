@@ -1508,3 +1508,42 @@ def test_suspects_arent_asked_once_the_tests_hang(tmp_path):
     assert said == [
         "  suspects not asked: the tests hang, so their run would never end"
     ]
+
+
+def test_a_try_is_judged_by_the_task_s_whole_test_file_when_it_imports_another(
+    tmp_path,
+):
+    """sympy-24213: the task's test file reaches the function only through
+    another module, so the tests run for the function's file left the rest
+    of the task's file out; a try that fixed the task's test and broke its
+    neighbour was kept. The whole of the task's file decides it."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "core.py").write_text(
+        "def lo(a, b):\n    if not a < b:\n        raise ValueError(a)\n    return True\n"
+    )
+    (r / "api.py").write_text(
+        "from core import lo\n\n\ndef check(a, b):\n    return lo(a, b)\n"
+    )
+    (r / "test_core.py").write_text(
+        "from core import lo\n\n\ndef test_lo():\n    assert lo(1, 2)\n"
+    )
+    (r / "test_api.py").write_text(
+        "import pytest\n\nfrom api import check\n\n\n"
+        "def test_task():\n    assert check(2, 2)\n\n\n"
+        "def test_other():\n    with pytest.raises(ValueError):\n        check(3, 3)\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--to", r, "--code-only", "test_api.py"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    # every change that lets 2 equal 2 lets 3 equal 3 as well
+    assert "not a < b" in (r / "core.py").read_text(), got.stdout + got.stderr
+    assert "  kept   " not in got.stdout

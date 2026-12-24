@@ -267,6 +267,15 @@ def failed_ids(words: str) -> set[str]:
     }
 
 
+def ran_files(words: str) -> set[str]:
+    """The test files hook-checks' words say it ran: those that reach it."""
+    return {
+        f.strip()
+        for names in re.findall(r"reach(?:es)? it \(([^)]*)\)", words)
+        for f in names.split(",")
+    }
+
+
 def own(tid: str, test: str) -> bool:
     """Whether the pytest id TID is the test TEST (Class.name or name, its
     parameters kept as they are: `test_x[1.5]`)."""
@@ -989,6 +998,17 @@ class Fix:
             written(t.p, t.put(code))
             ok, words = self.judged(t.rel, first)
             after = failed_ids(words)
+            # hook-checks runs the test files that import REL itself; a file
+            # of FIRST that reaches it through another module never ran
+            for f in (
+                sorted({i.split("::")[0] for i in first} - ran_files(words))
+                if ok
+                else []
+            ):
+                good, w = self.checks(f)
+                if not good:
+                    ok, words = False, f"{words}\n{w}"
+                    after |= failed_ids(w)
             if not ok and not mine and after and after < self.base:
                 # some passed that failed before: only the whole file says
                 # whether it fixed them without breaking another
@@ -1226,7 +1246,14 @@ class Fix:
         # what fails before any try: the same for every function of a file
         # till a fix is written, so run once a file
         if t.rel not in self.bases:
-            self.bases[t.rel] = failed_ids(self.judged(t.rel)[1])
+            words = self.judged(t.rel)[1]
+            base = failed_ids(words)
+            # an asked test file that reaches REL only through another
+            # module isn't among those run for it: what fails there before
+            # is part of what a try may not add to
+            for f in sorted(set(self.tests) - ran_files(words)):
+                base |= failed_ids(self.checks(f)[1])
+            self.bases[t.rel] = base
         self.base = self.bases[t.rel]
         # the fixes no model is needed for, unless the sweep tried them here
         code_only = not self.model_only and t.key not in self.swept
