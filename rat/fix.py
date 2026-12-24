@@ -477,7 +477,11 @@ def main_of(p: Path):
 
 
 def defined(repo: Path, name: str):
-    """(file, def) of a top-level function, or a class's method, NAME in the repository's code."""
+    """(file, def) of the one top-level function, or class's method, NAME in
+    the repository's code; None when it defines none, or more than one: a
+    name defined in many places doesn't say which of them runs (sympy-11870:
+    the test's `.rewrite(` was taken for fp_groups.rewrite)."""
+    got = None
     for p in sorted(repo.rglob("*.py")):
         rel = p.relative_to(repo)
         if seat.SKIP & set(rel.parts) or seat.is_test(rel):
@@ -495,8 +499,10 @@ def defined(repo: Path, name: str):
                 isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and n.name == name
             ):
-                return p, n
-    return None
+                if got:
+                    return None
+                got = p, n
+    return got
 
 
 def changed(before: str, after: str) -> int:

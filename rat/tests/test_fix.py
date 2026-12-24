@@ -1547,3 +1547,19 @@ def test_a_try_is_judged_by_the_task_s_whole_test_file_when_it_imports_another(
     # every change that lets 2 equal 2 lets 3 equal 3 as well
     assert "not a < b" in (r / "core.py").read_text(), got.stdout + got.stderr
     assert "  kept   " not in got.stdout
+
+
+def test_a_name_defined_in_more_than_one_place_is_no_target(tmp_path):
+    """sympy-11870: the failing line's `.rewrite(` was taken for the first
+    `rewrite` the repository defines, an unrelated one in another package,
+    and the sitting spent its time on it."""
+    import fix as fx
+
+    (tmp_path / "groups.py").write_text("def rewrite(C, alpha, w):\n    return w\n")
+    (tmp_path / "basic.py").write_text(
+        "class Basic:\n    def rewrite(self, *a):\n        return self\n"
+    )
+    (tmp_path / "trig.py").write_text("def exptrigsimp(e):\n    return e\n")
+    assert fx.defined(tmp_path, "rewrite") is None
+    p, f = fx.defined(tmp_path, "exptrigsimp")
+    assert (p.name, f.name) == ("trig.py", "exptrigsimp")
