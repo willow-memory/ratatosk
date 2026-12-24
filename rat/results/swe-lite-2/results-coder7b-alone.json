@@ -33,6 +33,19 @@
   "seconds": 1523.7
  },
  {
+  "name": "sympy__sympy-13146",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_evalf_bugs"
+  ],
+  "handed": false,
+  "seconds": 302.9
+ },
+ {
   "name": "sympy__sympy-13480",
   "resolved": false,
   "ended": "done",
