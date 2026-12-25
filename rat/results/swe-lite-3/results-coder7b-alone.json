@@ -92,6 +92,19 @@
   "seconds": 608.4
  },
  {
+  "name": "sympy__sympy-15345",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Function"
+  ],
+  "handed": false,
+  "seconds": 144.5
+ },
+ {
   "name": "sympy__sympy-15678",
   "resolved": false,
   "ended": "done",
@@ -157,6 +170,20 @@
   ],
   "handed": false,
   "seconds": 187.7
+ },
+ {
+  "name": "sympy__sympy-24102",
+  "resolved": false,
+  "ended": "done",
+  "steps": 15,
+  "yes": 10,
+  "tests_kept": true,
+  "short": [
+   "test_mathematica",
+   "test_parser_mathematica_tokenizer"
+  ],
+  "handed": false,
+  "seconds": 2268.9
  },
  {
   "name": "sympy__sympy-24909",
