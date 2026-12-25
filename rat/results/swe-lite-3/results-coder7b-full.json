@@ -13,6 +13,20 @@
   "seconds": 2400.0
  },
  {
+  "name": "sympy__sympy-17655",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 2,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_point",
+   "test_point3D"
+  ],
+  "handed": true,
+  "seconds": 2400.0
+ },
+ {
   "name": "sympy__sympy-20212",
   "resolved": false,
   "ended": "timed out",
