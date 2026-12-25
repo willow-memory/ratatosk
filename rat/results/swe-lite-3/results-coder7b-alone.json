@@ -1,5 +1,71 @@
 [
  {
+  "name": "sympy__sympy-11400",
+  "resolved": false,
+  "ended": "the same reply",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_ccode_Relational",
+   "test_ccode_sinc"
+  ],
+  "handed": false,
+  "seconds": 2379.8
+ },
+ {
+  "name": "sympy__sympy-11897",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_latex_Piecewise"
+  ],
+  "handed": false,
+  "seconds": 396.3
+ },
+ {
+  "name": "sympy__sympy-12171",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Derivative"
+  ],
+  "handed": false,
+  "seconds": 61.5
+ },
+ {
+  "name": "sympy__sympy-13437",
+  "resolved": false,
+  "ended": "done",
+  "steps": 3,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_bell"
+  ],
+  "handed": false,
+  "seconds": 267.8
+ },
+ {
+  "name": "sympy__sympy-14396",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Domain_preprocess"
+  ],
+  "handed": false,
+  "seconds": 583.8
+ },
+ {
   "name": "sympy__sympy-14817",
   "resolved": false,
   "ended": "done",
@@ -11,6 +77,19 @@
   ],
   "handed": false,
   "seconds": 613.4
+ },
+ {
+  "name": "sympy__sympy-15011",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 6,
+  "yes": 5,
+  "tests_kept": true,
+  "short": [
+   "test_curly_matrix_symbol"
+  ],
+  "handed": false,
+  "seconds": 608.4
  },
  {
   "name": "sympy__sympy-15678",
@@ -40,6 +119,20 @@
   "seconds": 254.5
  },
  {
+  "name": "sympy__sympy-18087",
+  "resolved": false,
+  "ended": "done",
+  "steps": 9,
+  "yes": 7,
+  "tests_kept": true,
+  "short": [
+   "test_Factors",
+   "test_fu"
+  ],
+  "handed": false,
+  "seconds": 1198.2
+ },
+ {
   "name": "sympy__sympy-20212",
   "resolved": false,
   "ended": "done",
@@ -51,6 +144,19 @@
   ],
   "handed": false,
   "seconds": 116.8
+ },
+ {
+  "name": "sympy__sympy-20590",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 6,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_immutable"
+  ],
+  "handed": false,
+  "seconds": 187.7
  },
  {
   "name": "sympy__sympy-24909",
