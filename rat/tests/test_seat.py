@@ -474,17 +474,17 @@ def test_the_first_look_is_the_tasks_not_a_step_the_model_copies(repo, server):
 
 
 def test_a_reply_that_isnt_an_action_is_said_so(repo, server):
-    server.replies = ["sure! I will edit the file", act("Read"), DONE]
+    server.replies = ["sure! I will edit the file", READ, DONE]
     got = code(repo, server, "edit it")
-    assert got.returncode == 0
+    assert got.returncode == 0 and "stopped" not in got.stdout, got.stdout
     assert "wasn't one action" in told(server, 1)
-    assert "wasn't one action" in told(server, 2)
 
 
-def test_the_same_non_action_three_times_ends_the_task(repo, server):
-    server.replies = ["hmm"] * 5
+def test_two_replies_running_that_are_no_action_end_the_task(repo, server):
+    server.replies = ["I would look at the code first.", act("Read"), DONE]
     got = code(repo, server, "edit it")
-    assert got.returncode == 42 and len(server.sent) == 3
+    assert got.returncode == 42 and len(server.sent) == 2
+    assert "stopped: the model gave no action twice running" in got.stdout
 
 
 def test_steps_run_out(repo, server):

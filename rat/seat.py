@@ -59,7 +59,8 @@ What the pile does, so the model doesn't have to:
 - **A loop is turned before it is ended.** A file asked for again
   unchanged, or the same reply twice running, and the next reply's grammar
   leaves that tool out, said. The same reply three times running, or the
-  same action a fourth time in a task, ends the task, said (the card's
+  same action a fourth time in a task, or a reply that isn't an action
+  twice running, ends the task, said (the card's
   `stuck after` moves the fourth: a model that rarely loops can be given
   longer, one that loops early handed on sooner). So does a file put back
   a second time as an earlier edit left it, failing (a model flipping a
@@ -1481,7 +1482,7 @@ class Seat:
             self.the_plan = the_plan
         steps: list[tuple[str, str, str]] = []
         asked: dict = {}
-        same, only = 0, TOOLS
+        same, unsaid, only = 0, 0, TOOLS
         for self.step in range(self.steps):
             try:
                 reply = self.ask(self.chat(task, steps), only)
@@ -1496,6 +1497,11 @@ class Seat:
                     f"the model gave the same reply {times(same)} running"
                 )
             act = action_of(reply)
+            unsaid = unsaid + 1 if act is None else 0
+            if unsaid >= min(2, self.stuck):  # told once, and still no action
+                # (2026-12-25: a 7B gave three long replies that weren't actions
+                # and spent the sitting's 40 minutes before fix had its turn)
+                return self.handed(f"the model gave no action {times(unsaid)} running")
             if act is None:
                 seen = tools.problem("That reply wasn't one action.",
                                      "Reply with one JSON action, as the rule says.")  # fmt: skip

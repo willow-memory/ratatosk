@@ -104,6 +104,14 @@ def test_two_files_fixed_leaf_first_one_small_task_each(bug, server):
     assert "response_format" not in first
 
 
+def test_a_repository_s_odd_escape_is_parsed_without_a_warning(bug, server):
+    units = bug / "src" / "units.py"
+    units.write_text('WORD = "\\S+"\n' + units.read_text())  # \S: no escape
+    server.replies = [UNITS_FIXED] * 3 + [CLIENT_FIXED] * 3
+    got = fix(bug, server, "y", "y")
+    assert "SyntaxWarning" not in got.stderr + got.stdout
+
+
 def test_the_same_bug_again_is_fixed_from_the_book_with_no_model(bug, server):
     server.replies = [UNITS_FIXED] * 3
     got = fix(bug, server, "y", "y")

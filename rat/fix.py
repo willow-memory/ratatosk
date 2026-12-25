@@ -101,10 +101,15 @@ import textwrap
 import time
 import tokenize
 import urllib.request
+import warnings
 from pathlib import Path
 
 import seat
 import tools
+
+# A repository's own "\S" in a plain string is its business: parsing it is
+# no cause to print a warning (2026-12-25: 1,914 of a sitting's 2,081 lines)
+warnings.filterwarnings("ignore", category=SyntaxWarning)
 
 HOOK_CHECKS = seat.HOOK_CHECKS
 BOOK = "adapters/stdlib/fix-book/fix_book.py"

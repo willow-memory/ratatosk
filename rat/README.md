@@ -202,8 +202,10 @@ can sit here:
   every path is the repository's.
 - **A file read again unchanged** isn't shown again: the model is told it
   has those lines, and to edit or be done.
-- **The same reply three times running, or the same action a fourth time in
-  a task** (the hooks have had their word on the third), ends the task, said.
+- **The same reply three times running, the same action a fourth time in
+  a task** (the hooks have had their word on the third), **or a reply that
+  isn't an action twice running** (told once, and still none), ends the
+  task, said.
 
 ## Fix failing tests, one small task at a time
 
