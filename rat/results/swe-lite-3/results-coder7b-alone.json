@@ -159,6 +159,19 @@
   "seconds": 116.8
  },
  {
+  "name": "sympy__sympy-20322",
+  "resolved": false,
+  "ended": "done",
+  "steps": 3,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Mul_is_integer"
+  ],
+  "handed": false,
+  "seconds": 232.0
+ },
+ {
   "name": "sympy__sympy-20590",
   "resolved": false,
   "ended": "the same action",
