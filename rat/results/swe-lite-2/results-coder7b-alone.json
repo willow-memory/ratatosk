@@ -1,0 +1,283 @@
+[
+ {
+  "name": "sympy__sympy-11870",
+  "resolved": false,
+  "ended": "done",
+  "steps": 4,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_sinc"
+  ],
+  "handed": false,
+  "seconds": 939.6
+ },
+ {
+  "name": "sympy__sympy-12481",
+  "resolved": false,
+  "ended": "done",
+  "steps": 6,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_args",
+   "test_Permutation",
+   "test_josephus",
+   "test_ranking",
+   "test_mul",
+   "test_Cycle",
+   "test_from_sequence",
+   "test_printing_cyclic"
+  ],
+  "handed": false,
+  "seconds": 1523.7
+ },
+ {
+  "name": "sympy__sympy-13146",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_evalf_bugs"
+  ],
+  "handed": false,
+  "seconds": 302.9
+ },
+ {
+  "name": "sympy__sympy-13480",
+  "resolved": false,
+  "ended": "done",
+  "steps": 5,
+  "yes": 5,
+  "tests_kept": true,
+  "short": [
+   "test_coth",
+   "test_sinh",
+   "test_sinh_series",
+   "test_cosh",
+   "test_cosh_series",
+   "test_tanh",
+   "test_tanh_series",
+   "test_coth_series",
+   "test_csch",
+   "test_csch_series"
+  ],
+  "handed": false,
+  "seconds": 1220.0
+ },
+ {
+  "name": "sympy__sympy-13647",
+  "resolved": false,
+  "ended": "done",
+  "steps": 3,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_col_insert"
+  ],
+  "handed": false,
+  "seconds": 801.6
+ },
+ {
+  "name": "sympy__sympy-13915",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Mul_does_not_cancel_infinities"
+  ],
+  "handed": false,
+  "seconds": 469.2
+ },
+ {
+  "name": "sympy__sympy-14774",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_latex_functions"
+  ],
+  "handed": false,
+  "seconds": 370.5
+ },
+ {
+  "name": "sympy__sympy-15346",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_15129_trigsimp_methods"
+  ],
+  "handed": false,
+  "seconds": 442.1
+ },
+ {
+  "name": "sympy__sympy-16106",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_print_IndexedBase"
+  ],
+  "handed": false,
+  "seconds": 142.0
+ },
+ {
+  "name": "sympy__sympy-17022",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_NumPyPrinter"
+  ],
+  "handed": false,
+  "seconds": 252.6
+ },
+ {
+  "name": "sympy__sympy-18057",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_var"
+  ],
+  "handed": false,
+  "seconds": 284.8
+ },
+ {
+  "name": "sympy__sympy-18698",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_factor_terms"
+  ],
+  "handed": false,
+  "seconds": 89.3
+ },
+ {
+  "name": "sympy__sympy-20049",
+  "resolved": false,
+  "ended": "done",
+  "steps": 4,
+  "yes": 3,
+  "tests_kept": true,
+  "short": [
+   "test_auto_point_vel",
+   "test_auto_point_vel_multiple_point_path",
+   "test_auto_vel_dont_overwrite",
+   "test_auto_point_vel_shortest_path",
+   "test_point_a1pt_theorys"
+  ],
+  "handed": false,
+  "seconds": 1231.0
+ },
+ {
+  "name": "sympy__sympy-20442",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_convert_to"
+  ],
+  "handed": false,
+  "seconds": 156.6
+ },
+ {
+  "name": "sympy__sympy-21614",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 6,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Derivative_kind"
+  ],
+  "handed": false,
+  "seconds": 275.6
+ },
+ {
+  "name": "sympy__sympy-22840",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_cse_MatrixSymbol",
+   "test_multidim_c_argument_cse"
+  ],
+  "handed": false,
+  "seconds": 86.0
+ },
+ {
+  "name": "sympy__sympy-23262",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_14941"
+  ],
+  "handed": false,
+  "seconds": 176.3
+ },
+ {
+  "name": "sympy__sympy-24066",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_24062"
+  ],
+  "handed": false,
+  "seconds": 522.0
+ },
+ {
+  "name": "sympy__sympy-24152",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_tensor_product_expand"
+  ],
+  "handed": false,
+  "seconds": 210.9
+ },
+ {
+  "name": "sympy__sympy-24213",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_issue_24211"
+  ],
+  "handed": false,
+  "seconds": 660.5
+ }
+]

@@ -39,6 +39,11 @@ class LadderError(ValueError):
     """The ladder file is not a ladder. Names the field, never guesses past it."""
 
 
+def utc_today() -> date:
+    """Today's date in UTC: the one clock a rung's staleness is read by."""
+    return datetime.now(timezone.utc).date()
+
+
 @dataclass(frozen=True)
 class Rung:
     name: str
@@ -143,7 +148,7 @@ class Ladder:
         env = os.environ if env is None else env
         # UTC, not the box's wall clock: verify_at is a date the operator
         # wrote, and a staleness edge should not move with the timezone.
-        today = today or datetime.now(timezone.utc).date()
+        today = today or utc_today()
         if rung.dialect not in DIALECTS:
             return RungVerdict(
                 rung,

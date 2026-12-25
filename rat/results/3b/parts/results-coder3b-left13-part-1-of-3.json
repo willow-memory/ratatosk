@@ -1,0 +1,42 @@
+[
+ {
+  "id": "getopt-1",
+  "fix": "0 to None",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 108.1
+ },
+ {
+  "id": "netrc-2",
+  "fix": "and to or",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 6,
+  "seconds": 614.1
+ },
+ {
+  "id": "quopri-1",
+  "fix": "2 to 1",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 6,
+  "seconds": 412.3
+ },
+ {
+  "id": "sched-2",
+  "fix": "False to True",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "starter shape",
+  "model_calls": 3,
+  "seconds": 575.8
+ }
+]

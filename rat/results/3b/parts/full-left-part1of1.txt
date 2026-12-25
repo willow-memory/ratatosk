@@ -1,0 +1,6 @@
+part 1/1: 4 plants, 1432s last time for 4 of them
+fractions-2   0 to 1          fixed     as it was by starter shape 0 model calls     15s
+getopt-3      None to 0       fixed     as it was by model         3 model calls    290s
+graphlib-3    and to or       fixed     as it was by starter shape 3 model calls    170s
+sched-1       None to 0       fixed     otherwise by starter shape 0 model calls    605s
+4 of 4 fixed, 3 as they were; 6 model calls

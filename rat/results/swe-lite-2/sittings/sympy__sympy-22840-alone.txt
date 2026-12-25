@@ -1,0 +1,10 @@
+  card   steps 25, stuck after 4, flips 2, mend lines 3, fix runs 3, test memory 7.9 GiB
+  window 8192 tokens (its server, llama-cpp-python's refusal of a chat longer than its window): replies up to 2048, 6 steps kept whole, reads up to 6,000 characters
+rat code in /tmp/swe-3vj4y_u8/repo, coder7b at http://127.0.0.1:8084/v1.
+A task a line; an empty line ends it.
+>   look   2 places hold its words
+  tests  sympy/simplify/tests/test_cse.py compiles; 1 test file reaches it (sympy/simplify/tests/test_cse.py), and failed:
+  tests  sympy/utilities/tests/test_codegen.py compiles; 1 test file reaches it (sympy/utilities/tests/test_codegen.py), and failed:
+  tests  ISSUE.md: nothing to check.
+  answer The tests in sympy/simplify/tests/test_cse.py and sympy/utilities/tests/test_codegen.py are currently failing. We need to address these issues before proceeding.
+> 

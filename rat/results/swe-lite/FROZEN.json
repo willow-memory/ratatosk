@@ -1,0 +1,30 @@
+{
+ "_what": "The SWE-bench Lite study's freeze: what is run, how, and what counts, set before any task is checked or any model asked.",
+ "asked": "2026-12-21: run the SWE-bench Lite comparison on the 7B; both arms get the issue and SWE-bench's own failing tests; 20 tasks from repositories that build here.",
+ "tasks": "tasks.jsonl: every sympy/sympy row of SWE-bench Lite (77), sorted by instance_id, then shuffled by random.Random(0)",
+ "rule": "walk tasks.jsonl in order; keep a task when, with its test_patch applied at its base commit, every FAIL_TO_PASS test does not pass, and with SWE-bench's gold patch every FAIL_TO_PASS and PASS_TO_PASS test passes, run by the tasks' Python (3.9.25, pytest 8.4.2, mpmath 1.3.0) as pytest -rA on the test_patch's files; stop at 20 kept",
+ "why sympy": "no Docker and about 5 GB of disk here: sympy is pure Python and runs under pytest; django's own runner, and the compiled repositories, don't fit rat's checks or this machine",
+ "arms": {
+  "alone": "rat code --mend no --hand no: code never mends a failing edit, never hands the tests to fix",
+  "full": "rat code as it is"
+ },
+ "both arms": "the same model and server, a copy of the repository at the base commit with the test_patch applied and the issue as ISSUE.md, a box start --mirror lays, the task typed once (swe_lite.task_text), y to every allow, 25 steps, 2400 seconds a sitting",
+ "pass": "resolved: every FAIL_TO_PASS and every PASS_TO_PASS test PASSED (pytest -rA, 900 seconds), and no test file of the test_patch changed",
+ "compare": "tasks resolved by each arm, of the tasks run both ways; and those resolved by one arm only, a sign test on them",
+ "model": {
+  "weights": "Qwen2.5-Coder-7B-Instruct GGUF (coder7b.gguf)",
+  "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c",
+  "server": "llama-cpp-python 0.3.38 through runtime.py serve, ctx 8192, 4 threads, weights not mapped"
+ },
+ "not": "not SWE-bench as its leaderboard runs it: there the model sees no test. One run each, on one CPU.",
+ "files": {
+  "tasks.jsonl": "35c39e37f39c7d493a4d8e49d47c59c8a426154cb0b92d0aeda0037cde565bf1",
+  "swe_lite.py": "937e9cfa32e5e7ff8b93d28f7ad40622fd79364bcf192cb497823e8bc36b7405",
+  "exercise.py": "d44234255e63202236bf645f428e3037a641c88122665ee786aa4225f2126211",
+  "seat.py": "b77402a8170c9b4807a55a502bbe23857ec20a156e8e39e6be41a444700c5da1",
+  "fix.py": "317edd050d99288f7c1e24e3ab740c612c32cd4221576e6904edc399e5c4d01b",
+  "runtime.py": "f1b48ef918492c8ea24a941f32be80c0f5a10ec2cfcb855187c08d3a0de781d3",
+  "tools.py": "4a80635c3f8adbaf20aa206907a17bb7ed75443a970df78ee4a7cd15341c4051",
+  "tests/test_swe_lite.py": "3c37dc120df5c5388f89be9b5603c17ba102467f0d4e2d1228fc72a2da4eaafe"
+ }
+}

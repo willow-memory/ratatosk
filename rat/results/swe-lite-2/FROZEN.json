@@ -1,0 +1,38 @@
+{
+ "_what": "The second SWE-bench Lite study's freeze: the first study's tasks, arms and pass rule, run again with rat as it is after the faults that study showed were mended.",
+ "asked": "2026-12-23: continue seeing whether the 7B can get to 20; the first study (results/swe-lite) resolved 0 of 20 in both arms.",
+ "tasks": "the first study's tasks.jsonl and kept.json, copied unchanged: the same 20 tasks, none checked again",
+ "why sympy": "no Docker and about 5 GB of disk here: sympy is pure Python and runs under pytest; django's own runner, and the compiled repositories, don't fit rat's checks or this machine",
+ "arms": {
+  "alone": "rat code --mend no --hand no: code never mends a failing edit, never hands the tests to fix",
+  "full": "rat code as it is"
+ },
+ "both arms": "the same model and server, a copy of the repository at the base commit with the test_patch applied and the issue as ISSUE.md, a box start --mirror lays, the task typed once (swe_lite.task_text), y to every allow, 25 steps, 2400 seconds a sitting",
+ "pass": "resolved: every FAIL_TO_PASS and every PASS_TO_PASS test PASSED (pytest -rA, 900 seconds), and no test file of the test_patch changed",
+ "compare": "tasks resolved by each arm, of the tasks run both ways; and those resolved by one arm only, a sign test on them",
+ "model": {
+  "weights": "Qwen2.5-Coder-7B-Instruct GGUF (coder7b.gguf)",
+  "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c",
+  "server": "llama-cpp-python 0.3.38 through runtime.py serve, ctx 8192, 4 threads, weights not mapped"
+ },
+ "not": "not SWE-bench as its leaderboard runs it: there the model sees no test. One run each, on one CPU.",
+ "files": {
+  "results/swe-lite-2/tasks.jsonl": "35c39e37f39c7d493a4d8e49d47c59c8a426154cb0b92d0aeda0037cde565bf1",
+  "results/swe-lite-2/kept.json": "26350365120eac33ac81b3e58ae89fd877ca076e03272df8fba233958c56b59a",
+  "swe_lite.py": "834ab446e23feaf300ec9beebf321073970987e97673678fba994e9c82776b96",
+  "exercise.py": "bd0129aa394cdcc92712744f7900795d7cc42e26d122cd0fa1ed3ecf3dca30fa",
+  "seat.py": "0e4c3b0394623164473b5b82f9b123e187e467d2370fa1f43327a7180d7accb8",
+  "fix.py": "317edd050d99288f7c1e24e3ab740c612c32cd4221576e6904edc399e5c4d01b",
+  "runtime.py": "f1b48ef918492c8ea24a941f32be80c0f5a10ec2cfcb855187c08d3a0de781d3",
+  "tools.py": "6d2a916f0961d8626ed30b19b43ca137c34100aa3f9fbed9e63083cf65c5296d",
+  "tests/test_swe_lite.py": "be222583d52841adbf10849b09a3dcb381f578e7ed4ad8818b9fc74b3f424fc1"
+ },
+ "since the first": [
+  "the issue's words are in the typed task (swe_lite.task_text), not only in ISSUE.md, which the 7B edited",
+  "a first look longer than the window is cut so the opening reaches the model (5 of 20 had no answer: 400 from the server)",
+  "fix takes the test files the task names, not every test file (11 of 20 full sittings timed out)",
+  "an edit that would leave a compiling .py unable to compile is refused; a block copied without its indent goes back at its depth",
+  "a timed-out sitting's process group is ended with it"
+ ],
+ "not blind": "these mends were found by reading the first study's sittings on these same 20 tasks, and a 2-task trial (13647, 23262) of them; a gain here is on tasks rat was mended against"
+}

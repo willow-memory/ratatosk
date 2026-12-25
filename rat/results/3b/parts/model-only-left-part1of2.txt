@@ -1,0 +1,5 @@
+part 1/2: 3 plants, 1135s last time for 3 of them
+getopt-2      1 to 0          NOT fixed           by none          12 model calls    615s
+graphlib-3    and to or       NOT fixed           by none          12 model calls    531s
+quopri-2      0 to - 1        NOT fixed           by none          12 model calls    688s
+0 of 3 fixed, 0 as they were; 36 model calls
