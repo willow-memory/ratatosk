@@ -1,0 +1,14 @@
+  card   steps 25, stuck after 4, flips 2, mend lines 3, fix runs 3, test memory 7.9 GiB
+  window 8192 tokens (its server, llama-cpp-python's refusal of a chat longer than its window): replies up to 2048, 6 steps kept whole, reads up to 6,000 characters
+rat code in /tmp/swe-jlnwsa5y/repo, coder7b at http://127.0.0.1:8084/v1.
+A task a line; an empty line ends it.
+>   look   3 places hold its words
+  tests  sympy/core/tests/test_power.py compiles; 1 test file reaches it (sympy/core/tests/test_power.py), and failed:
+  tests  ISSUE.md: nothing to check.
+  thinks The test in sympy/core/tests/test_power.py is failing because 0**-oo is not equal to zoo. We need to change the code to return zoo for this case.
+  edit   sympy/core/power.py
+  hooks  not sealed by you: hook-guard, hook-leaks, hook-read-first, hook-errors, hook-impact, hook-checks; `python runtime.py pin-hooks --box /tmp/swe-jlnwsa5y/box` proposes them for your seal
+  not    old was not found in sympy/core/power.py.
+  done   The text 'old' was not found in sympy/core/power.py. Please provide the correct path and old text.
+  result nothing in the repository changed
+> 

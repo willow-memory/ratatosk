@@ -67,6 +67,20 @@
   "seconds": 2400.0
  },
  {
+  "name": "sympy__sympy-14024",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 7,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_powers_Integer",
+   "test_powers_Rational"
+  ],
+  "handed": true,
+  "seconds": 2400.0
+ },
+ {
   "name": "sympy__sympy-14396",
   "resolved": false,
   "ended": "timed out",
@@ -219,6 +233,19 @@
   ],
   "handed": true,
   "seconds": 2030.3
+ },
+ {
+  "name": "sympy__sympy-21055",
+  "resolved": false,
+  "ended": "timed out",
+  "steps": 12,
+  "yes": 10,
+  "tests_kept": true,
+  "short": [
+   "test_arg"
+  ],
+  "handed": false,
+  "seconds": 2400.0
  },
  {
   "name": "sympy__sympy-24102",
