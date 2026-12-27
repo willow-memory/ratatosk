@@ -846,6 +846,7 @@ class Seat:
             self.say(f"  {'shown':<7}{rel}, which the failure runs through")
             parts.append(f"{rel}, which the failure runs through, as it is now:\n"
                          + self.shown(tools.read(self.repo, rel)))  # fmt: skip
+        self.through = shown  # named again when a kept file's edit is refused
         # what the trail's files import: a wrong value from below leaves no
         # trail, but its own tests may already say so
         done = set(named) | {tools.inside(self.repo, r) for r in shown}
@@ -1246,8 +1247,11 @@ class Seat:
             rel = p.relative_to(repo).as_posix()
             self.say(f"  refused {rel}: the task says not to change it")
             self.kept_off = True
+            through = getattr(self, "through", [])
+            where = (f" (the failure runs through {', '.join(through)})"
+                     if through else "")  # fmt: skip
             return (f"Refused: the task says not to change {rel}, so it wasn't changed. "
-                    "Change the code it tests, or Done.")  # fmt: skip
+                    f"Change the code it tests{where}, or Done.")  # fmt: skip
         if t == "Read":
             start = a.get("from", 1)
             now = p.read_bytes() if p.is_file() else None

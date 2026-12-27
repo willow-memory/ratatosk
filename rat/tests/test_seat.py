@@ -1565,6 +1565,19 @@ def test_a_file_the_task_keeps_is_refused(repo, server):
     assert "Refused: the task says not to change tests/test_calc.py" in told(server, 2)
 
 
+def test_a_refused_edit_names_the_code_the_failure_runs_through(two, server):
+    """Refused the test file the task keeps, the 7B sent the same edit to it
+    three times (sympy-14817 and 11897, 2026-12-27): "change the code it
+    tests" named no code. The refusal names the files the failure runs
+    through."""
+    cheat = act("Edit", path="tests/test_client.py", old="3}", new="None}")
+    server.replies = [cheat, FIX, DONE]
+    code(two, server, TASK + " Don't change tests/test_client.py.", "y")
+    refused = told(server, 1)
+    assert "Refused: the task says not to change tests/test_client.py" in refused
+    assert "the failure runs through src/client.py" in refused
+
+
 def test_kept_reads_only_the_files_a_task_names():
     import seat
     from pathlib import Path
