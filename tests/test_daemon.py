@@ -693,7 +693,7 @@ def test_run_wake_reports_the_wall_clock_budget_even_when_one_call_overruns_it(
 
     def slow_complete(*a, **k):
         calls.append(time.monotonic())
-        time.sleep(0.05)
+        time.sleep(0.5)
         return _done(), _receipt_ok()
 
     inference = _fake_inference(slow_complete)
@@ -714,15 +714,17 @@ def test_run_wake_reports_the_wall_clock_budget_even_when_one_call_overruns_it(
         dispatch_id="PKT00001",
         trace_id="tr-7b",
         inference=inference,
-        wall_clock_seconds=0.01,
+        # Long enough that setup before the first call never spends it
+        # (a Windows clock ticks in ~16ms), short of the call's own sleep.
+        wall_clock_seconds=0.2,
     )
 
     elapsed = time.monotonic() - started
     assert len(calls) == 1, (
         "one call still had to run to completion — it cannot be preempted"
     )
-    assert elapsed >= 0.05, (
-        "the call's own 0.05s sleep ran past the 0.01s wall-clock budget"
+    assert elapsed >= 0.5, (
+        "the call's own 0.5s sleep ran past the 0.2s wall-clock budget"
     )
     assert "outcome=budget_seconds" in line, "the overrun is reported, not silently ok"
     assert "outcome=ok" not in line

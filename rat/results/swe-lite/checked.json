@@ -1,0 +1,86 @@
+{
+ "sympy__sympy-24152": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-24213": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-15346": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-13177": {
+  "kept": false,
+  "why": "1 FAIL_TO_PASS pass before the fix"
+ },
+ "sympy__sympy-22840": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-24066": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-17022": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-11870": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-13915": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-23262": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-20442": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-18057": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-16106": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-20049": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-13480": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-18698": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-21614": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-14774": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-12481": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-13146": {
+  "kept": true,
+  "why": ""
+ },
+ "sympy__sympy-13647": {
+  "kept": true,
+  "why": ""
+ }
+}

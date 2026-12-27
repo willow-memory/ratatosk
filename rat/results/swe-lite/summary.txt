@@ -1,0 +1,21 @@
+sympy__sympy-11870           alone ended          full ended         
+sympy__sympy-12481           alone no answer      full no answer     
+sympy__sympy-13146           alone the same action full timed out     
+sympy__sympy-13480           alone no answer      full no answer     
+sympy__sympy-13647           alone no answer      full no answer     
+sympy__sympy-13915           alone no answer      full no answer     
+sympy__sympy-14774           alone no answer      full no answer     
+sympy__sympy-15346           alone ended          full ended         
+sympy__sympy-16106           alone ended          full ended         
+sympy__sympy-17022           alone done           full timed out     
+sympy__sympy-18057           alone ended          full ended         
+sympy__sympy-18698           alone ended          full ended         
+sympy__sympy-20049           alone done           full timed out     
+sympy__sympy-20442           alone ended          full ended         
+sympy__sympy-21614           alone done           full timed out     
+sympy__sympy-22840           alone done           full timed out     
+sympy__sympy-23262           alone done           full timed out     
+sympy__sympy-24066           alone the same action full timed out     
+sympy__sympy-24152           alone done           full timed out     
+sympy__sympy-24213           alone done           full timed out     
+20 tasks run both ways: alone resolved 0, full 0; full only 0, alone only 0

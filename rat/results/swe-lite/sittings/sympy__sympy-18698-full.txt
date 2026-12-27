@@ -1,0 +1,9 @@
+  card   steps 25, stuck after 4, flips 2, mend lines 3, fix runs 3, test memory 7.9 GiB
+  window 8192 tokens (its server, llama-cpp-python's refusal of a chat longer than its window): replies up to 2048, 6 steps kept whole, reads up to 6,000 characters
+rat code in /tmp/swe-6peo7l6c/repo, coder7b at http://127.0.0.1:8084/v1.
+A task a line; an empty line ends it.
+>   look   3 places hold its words
+  tests  ISSUE.md: nothing to check.
+  tests  sympy/polys/tests/test_polytools.py compiles; 1 test file reaches it (sympy/polys/tests/test_polytools.py), and failed:
+  answer To fix the issue, we need to update the implementation of the sqf_list function in sympy/polys/polytools.py.
+> 

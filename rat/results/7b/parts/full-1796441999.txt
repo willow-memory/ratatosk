@@ -1,0 +1,9 @@
+part 1/4: 7 plants, 1838s last time for 7 of them
+base64-1      if not to if    NOT fixed           by not located   0 model calls      1s
+base64-2      True to None    fixed     otherwise by starter shape 3 model calls    231s
+base64-3      - 1 to 0        fixed     as it was by model         3 model calls    707s
+calendar-1    or to and       fixed     as it was by starter shape 0 model calls     34s
+quopri-1      2 to 1          NOT fixed           by none          6 model calls    818s
+quopri-3      0 to 1          NOT fixed           by none          0 model calls    120s
+sched-3       - to +          fixed     otherwise by model         3 model calls    299s
+4 of 7 fixed, 2 as they were; 15 model calls

@@ -1,0 +1,277 @@
+[
+ {
+  "name": "sympy__sympy-11400",
+  "resolved": false,
+  "ended": "the same reply",
+  "steps": 0,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_ccode_Relational",
+   "test_ccode_sinc"
+  ],
+  "handed": false,
+  "seconds": 2379.8
+ },
+ {
+  "name": "sympy__sympy-11897",
+  "resolved": false,
+  "ended": "ended",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_latex_Piecewise"
+  ],
+  "handed": false,
+  "seconds": 396.3
+ },
+ {
+  "name": "sympy__sympy-12171",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Derivative"
+  ],
+  "handed": false,
+  "seconds": 61.5
+ },
+ {
+  "name": "sympy__sympy-13437",
+  "resolved": false,
+  "ended": "done",
+  "steps": 3,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_bell"
+  ],
+  "handed": false,
+  "seconds": 267.8
+ },
+ {
+  "name": "sympy__sympy-13471",
+  "resolved": false,
+  "ended": "done",
+  "steps": 6,
+  "yes": 3,
+  "tests_kept": true,
+  "short": [
+   "test_Float_from_tuple",
+   "test_Float"
+  ],
+  "handed": false,
+  "seconds": 1688.2
+ },
+ {
+  "name": "sympy__sympy-14024",
+  "resolved": false,
+  "ended": "done",
+  "steps": 7,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_powers_Integer",
+   "test_powers_Rational"
+  ],
+  "handed": false,
+  "seconds": 1013.0
+ },
+ {
+  "name": "sympy__sympy-14396",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Domain_preprocess"
+  ],
+  "handed": false,
+  "seconds": 583.8
+ },
+ {
+  "name": "sympy__sympy-14817",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_MatrixSymbol_printing"
+  ],
+  "handed": false,
+  "seconds": 613.4
+ },
+ {
+  "name": "sympy__sympy-15011",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 6,
+  "yes": 5,
+  "tests_kept": true,
+  "short": [
+   "test_curly_matrix_symbol"
+  ],
+  "handed": false,
+  "seconds": 608.4
+ },
+ {
+  "name": "sympy__sympy-15345",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Function"
+  ],
+  "handed": false,
+  "seconds": 144.5
+ },
+ {
+  "name": "sympy__sympy-15678",
+  "resolved": false,
+  "ended": "done",
+  "steps": 5,
+  "yes": 3,
+  "tests_kept": true,
+  "short": [
+   "test_idiff"
+  ],
+  "handed": false,
+  "seconds": 626.1
+ },
+ {
+  "name": "sympy__sympy-17655",
+  "resolved": false,
+  "ended": "done",
+  "steps": 2,
+  "yes": 1,
+  "tests_kept": true,
+  "short": [
+   "test_point",
+   "test_point3D"
+  ],
+  "handed": false,
+  "seconds": 254.5
+ },
+ {
+  "name": "sympy__sympy-18087",
+  "resolved": false,
+  "ended": "done",
+  "steps": 9,
+  "yes": 7,
+  "tests_kept": true,
+  "short": [
+   "test_Factors",
+   "test_fu"
+  ],
+  "handed": false,
+  "seconds": 1198.2
+ },
+ {
+  "name": "sympy__sympy-18199",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 9,
+  "yes": 8,
+  "tests_kept": true,
+  "short": [
+   "test_solve_modular"
+  ],
+  "handed": false,
+  "seconds": 1504.0
+ },
+ {
+  "name": "sympy__sympy-20212",
+  "resolved": false,
+  "ended": "done",
+  "steps": 1,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_zero"
+  ],
+  "handed": false,
+  "seconds": 116.8
+ },
+ {
+  "name": "sympy__sympy-20322",
+  "resolved": false,
+  "ended": "done",
+  "steps": 3,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_Mul_is_integer"
+  ],
+  "handed": false,
+  "seconds": 232.0
+ },
+ {
+  "name": "sympy__sympy-20590",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 6,
+  "yes": 0,
+  "tests_kept": true,
+  "short": [
+   "test_immutable"
+  ],
+  "handed": false,
+  "seconds": 187.7
+ },
+ {
+  "name": "sympy__sympy-21055",
+  "resolved": false,
+  "ended": "the same action",
+  "steps": 18,
+  "yes": 14,
+  "tests_kept": true,
+  "short": [
+   "test_arg",
+   "test_Abs",
+   "test_pow1",
+   "test_pow2",
+   "test_exp",
+   "test_Piecewise",
+   "test_atan2",
+   "test_re",
+   "test_im",
+   "test_complex"
+  ],
+  "handed": false,
+  "seconds": 1204.2
+ },
+ {
+  "name": "sympy__sympy-24102",
+  "resolved": false,
+  "ended": "done",
+  "steps": 15,
+  "yes": 10,
+  "tests_kept": true,
+  "short": [
+   "test_mathematica",
+   "test_parser_mathematica_tokenizer"
+  ],
+  "handed": false,
+  "seconds": 2268.9
+ },
+ {
+  "name": "sympy__sympy-24909",
+  "resolved": false,
+  "ended": "done",
+  "steps": 4,
+  "yes": 2,
+  "tests_kept": true,
+  "short": [
+   "test_prefix_operations"
+  ],
+  "handed": false,
+  "seconds": 815.9
+ }
+]

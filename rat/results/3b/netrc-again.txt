@@ -1,0 +1,6 @@
+Run again at c427d06 (Willow a49e6d7d, privacy 0.1.4), full pipeline, after
+privacy stopped reading netrc.py's code as a typed password. In the parts,
+hook-leaks had refused the starter shape's passing fix to both.
+
+netrc-1       if not to if    fixed     as it was by starter shape 0 model calls      4s
+netrc-3       0 to 1          fixed     as it was by starter shape 3 model calls     47s

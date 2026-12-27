@@ -1,0 +1,272 @@
+[
+ {
+  "id": "base64-1",
+  "fix": "if not to if",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "not located",
+  "model_calls": 0,
+  "seconds": 1.0
+ },
+ {
+  "id": "base64-2",
+  "fix": "True to None",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 6,
+  "seconds": 434.7
+ },
+ {
+  "id": "base64-3",
+  "fix": "- 1 to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 647.0
+ },
+ {
+  "id": "calendar-1",
+  "fix": "or to and",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 55.0
+ },
+ {
+  "id": "calendar-2",
+  "fix": "0 to 1",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 206.4
+ },
+ {
+  "id": "calendar-3",
+  "fix": "- to +",
+  "starter": false,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 9,
+  "seconds": 468.9
+ },
+ {
+  "id": "colorsys-1",
+  "fix": "- to +",
+  "starter": false,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 9,
+  "seconds": 549.4
+ },
+ {
+  "id": "colorsys-2",
+  "fix": "+ to -",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 82.6
+ },
+ {
+  "id": "colorsys-3",
+  "fix": "if not to if",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 6,
+  "seconds": 320.6
+ },
+ {
+  "id": "fractions-1",
+  "fix": "0 to 2",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 6,
+  "seconds": 200.8
+ },
+ {
+  "id": "fractions-2",
+  "fix": "0 to 1",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 12,
+  "seconds": 598.8
+ },
+ {
+  "id": "fractions-3",
+  "fix": "2 to 1",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 6,
+  "seconds": 101.9
+ },
+ {
+  "id": "getopt-1",
+  "fix": "0 to None",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 113.4
+ },
+ {
+  "id": "getopt-2",
+  "fix": "1 to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 9,
+  "seconds": 720.8
+ },
+ {
+  "id": "getopt-3",
+  "fix": "None to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 460.2
+ },
+ {
+  "id": "graphlib-1",
+  "fix": "None to 0",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 15,
+  "seconds": 1065.7
+ },
+ {
+  "id": "graphlib-2",
+  "fix": "True to None",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 138.5
+ },
+ {
+  "id": "graphlib-3",
+  "fix": "and to or",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 6,
+  "seconds": 197.2
+ },
+ {
+  "id": "netrc-1",
+  "fix": "if not to if",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 126.6
+ },
+ {
+  "id": "netrc-2",
+  "fix": "and to or",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 6,
+  "seconds": 1034.7
+ },
+ {
+  "id": "netrc-3",
+  "fix": "0 to 1",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 9,
+  "seconds": 1155.2
+ },
+ {
+  "id": "quopri-1",
+  "fix": "2 to 1",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 6,
+  "seconds": 672.9
+ },
+ {
+  "id": "quopri-2",
+  "fix": "0 to - 1",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 12,
+  "seconds": 940.5
+ },
+ {
+  "id": "quopri-3",
+  "fix": "0 to 1",
+  "starter": true,
+  "fixed": false,
+  "restored": false,
+  "by": "none",
+  "model_calls": 0,
+  "seconds": 120.3
+ },
+ {
+  "id": "sched-1",
+  "fix": "None to 0",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 375.2
+ },
+ {
+  "id": "sched-2",
+  "fix": "False to True",
+  "starter": true,
+  "fixed": true,
+  "restored": true,
+  "by": "model",
+  "model_calls": 6,
+  "seconds": 777.4
+ },
+ {
+  "id": "sched-3",
+  "fix": "- to +",
+  "starter": false,
+  "fixed": true,
+  "restored": false,
+  "by": "model",
+  "model_calls": 3,
+  "seconds": 296.1
+ }
+]

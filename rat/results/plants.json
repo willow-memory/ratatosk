@@ -1,0 +1,245 @@
+[
+ {
+  "id": "base64-1",
+  "module": "base64",
+  "function": "main",
+  "line": 561,
+  "fix": "if not to if",
+  "count": 52,
+  "starter": true
+ },
+ {
+  "id": "base64-2",
+  "module": "base64",
+  "function": "b85encode",
+  "line": 431,
+  "fix": "True to None",
+  "count": 15,
+  "starter": true
+ },
+ {
+  "id": "base64-3",
+  "module": "base64",
+  "function": "b32decode",
+  "line": 226,
+  "fix": "- 1 to 0",
+  "count": 19,
+  "starter": true
+ },
+ {
+  "id": "calendar-1",
+  "module": "calendar",
+  "function": "isleap",
+  "line": 102,
+  "fix": "or to and",
+  "count": 35,
+  "starter": true
+ },
+ {
+  "id": "calendar-2",
+  "module": "calendar",
+  "function": "itermonthdays",
+  "line": 190,
+  "fix": "0 to 1",
+  "count": 172,
+  "starter": true
+ },
+ {
+  "id": "calendar-3",
+  "module": "calendar",
+  "function": "formatyear",
+  "line": 383,
+  "fix": "- to +",
+  "count": 12,
+  "starter": false
+ },
+ {
+  "id": "colorsys-1",
+  "module": "colorsys",
+  "function": "rgb_to_hls",
+  "line": 94,
+  "fix": "- to +",
+  "count": 12,
+  "starter": false
+ },
+ {
+  "id": "colorsys-2",
+  "module": "colorsys",
+  "function": "rgb_to_yiq",
+  "line": 42,
+  "fix": "+ to -",
+  "count": 17,
+  "starter": true
+ },
+ {
+  "id": "colorsys-3",
+  "module": "colorsys",
+  "function": "yiq_to_rgb",
+  "line": 65,
+  "fix": "if not to if",
+  "count": 52,
+  "starter": true
+ },
+ {
+  "id": "fractions-1",
+  "module": "fractions",
+  "function": "__round__",
+  "line": 514,
+  "fix": "0 to 2",
+  "count": 19,
+  "starter": true
+ },
+ {
+  "id": "fractions-2",
+  "module": "fractions",
+  "function": "limit_denominator",
+  "line": 238,
+  "fix": "0 to 1",
+  "count": 172,
+  "starter": true
+ },
+ {
+  "id": "fractions-3",
+  "module": "fractions",
+  "function": "__str__",
+  "line": 271,
+  "fix": "2 to 1",
+  "count": 145,
+  "starter": true
+ },
+ {
+  "id": "getopt-1",
+  "module": "getopt",
+  "function": "do_longs",
+  "line": 153,
+  "fix": "0 to None",
+  "count": 48,
+  "starter": true
+ },
+ {
+  "id": "getopt-2",
+  "module": "getopt",
+  "function": "gnu_getopt",
+  "line": 138,
+  "fix": "1 to 0",
+  "count": 156,
+  "starter": true
+ },
+ {
+  "id": "getopt-3",
+  "module": "getopt",
+  "function": "getopt",
+  "line": 93,
+  "fix": "None to 0",
+  "count": 46,
+  "starter": true
+ },
+ {
+  "id": "graphlib-1",
+  "module": "graphlib",
+  "function": "__init__",
+  "line": 45,
+  "fix": "None to 0",
+  "count": 46,
+  "starter": true
+ },
+ {
+  "id": "graphlib-2",
+  "module": "graphlib",
+  "function": "__init__",
+  "line": 48,
+  "fix": "True to None",
+  "count": 15,
+  "starter": true
+ },
+ {
+  "id": "graphlib-3",
+  "module": "graphlib",
+  "function": "is_active",
+  "line": 144,
+  "fix": "and to or",
+  "count": 32,
+  "starter": true
+ },
+ {
+  "id": "netrc-1",
+  "module": "netrc",
+  "function": "__repr__",
+  "line": 128,
+  "fix": "if not to if",
+  "count": 52,
+  "starter": true
+ },
+ {
+  "id": "netrc-2",
+  "module": "netrc",
+  "function": "_parse",
+  "line": 71,
+  "fix": "and to or",
+  "count": 32,
+  "starter": true
+ },
+ {
+  "id": "netrc-3",
+  "module": "netrc",
+  "function": "_parse",
+  "line": 36,
+  "fix": "0 to 1",
+  "count": 172,
+  "starter": true
+ },
+ {
+  "id": "quopri-1",
+  "module": "quopri",
+  "function": "decode",
+  "line": 143,
+  "fix": "2 to 1",
+  "count": 145,
+  "starter": true
+ },
+ {
+  "id": "quopri-2",
+  "module": "quopri",
+  "function": "write",
+  "line": 62,
+  "fix": "0 to - 1",
+  "count": 40,
+  "starter": true
+ },
+ {
+  "id": "quopri-3",
+  "module": "quopri",
+  "function": "decode",
+  "line": 145,
+  "fix": "0 to 1",
+  "count": 172,
+  "starter": true
+ },
+ {
+  "id": "sched-1",
+  "module": "sched",
+  "function": "run",
+  "line": 152,
+  "fix": "None to 0",
+  "count": 46,
+  "starter": true
+ },
+ {
+  "id": "sched-2",
+  "module": "sched",
+  "function": "run",
+  "line": 135,
+  "fix": "False to True",
+  "count": 488,
+  "starter": true
+ },
+ {
+  "id": "sched-3",
+  "module": "sched",
+  "function": "enter",
+  "line": 85,
+  "fix": "- to +",
+  "count": 12,
+  "starter": false
+ }
+]

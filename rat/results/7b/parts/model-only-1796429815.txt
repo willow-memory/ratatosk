@@ -1,0 +1,5 @@
+part 1/8: 3 plants, 1442s last time for 3 of them
+calendar-2    0 to 1          fixed     as it was by model         3 model calls    206s
+netrc-1       if not to if    fixed     as it was by model         3 model calls    127s
+sched-3       - to +          fixed     otherwise by model         3 model calls    296s
+3 of 3 fixed, 2 as they were; 9 model calls

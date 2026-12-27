@@ -899,7 +899,8 @@ def run_loop(
     result.end_reason = "turn_cap"
     nudged = False
     for _ in range(max_turns):
-        remaining = deadline - clock()
+        # Never over the budget: (t + w) - t can round above w.
+        remaining = min(wall_clock, deadline - clock())
         if remaining <= 0:
             result.end_reason = "wall_clock"
             break
