@@ -1144,11 +1144,13 @@ def test_a_suspect_s_try_that_fixes_another_failing_test_is_judged_by_the_file(
     f.base = {"t.py::test_a", "t.py::test_b"}
     asked = []
 
+    ran = "g.py compiles; 1 test file reaches it (t.py), and failed:\n"
+
     def judged(rel, first=None):
         asked.append(first)
         if first:  # the failing tests alone: test_b passes now
-            return False, "FAILED t.py::test_a - assert 0"
-        return False, "FAILED t.py::test_a - assert 0"
+            return False, ran + "FAILED t.py::test_a - assert 0"
+        return False, ran + "FAILED t.py::test_a - assert 0"
 
     f.judged = judged
     fn = fixpy.defs(tmp_path / "g.py")[0]
@@ -1160,7 +1162,7 @@ def test_a_suspect_s_try_that_fixes_another_failing_test_is_judged_by_the_file(
     asked.clear()
     f.judged = lambda rel, first=None: (
         asked.append(first),
-        (False, "FAILED t.py::test_a - x\nFAILED t.py::test_b - x"),
+        (False, ran + "FAILED t.py::test_a - x\nFAILED t.py::test_b - x"),
     )[1]
     ok, _, _ = f.tested(t, "def g():\n    return 3\n")
     assert not ok and asked == [["t.py::test_a", "t.py::test_b"]]
