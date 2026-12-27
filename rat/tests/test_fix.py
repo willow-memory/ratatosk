@@ -112,6 +112,28 @@ def test_a_repository_s_odd_escape_is_parsed_without_a_warning(bug, server):
     assert "SyntaxWarning" not in got.stderr + got.stdout
 
 
+def test_a_suite_s_own_skip_and_expected_failure_are_no_failure(bug, server):
+    (bug / "src" / "marks.py").write_text(
+        "class Skipped(Exception):\n    pass\n\n\nclass XFail(Exception):\n    pass\n\n\n"
+        "def skip(why):\n    raise Skipped(why)\n\n\n"
+        "def XFAIL(func):\n    def wrapper():\n        try:\n            func()\n"
+        "        except Exception:\n            raise XFail(func.__name__)\n    return wrapper\n"
+    )
+    units = bug / "tests" / "test_units.py"
+    units.write_text(
+        "from marks import XFAIL, skip\n"
+        + units.read_text()
+        + "\n\ndef test_numpy():\n    skip('numpy not installed')\n"
+        + "\n\n@XFAIL\ndef test_someday():\n    assert 1 == 2\n"
+    )
+    server.replies = [UNITS_FIXED] * 3 + [CLIENT_FIXED] * 3
+    got = fix(bug, server, "y", "y")
+    out = got.stdout
+    assert got.returncode == 0, out + got.stderr
+    assert "marks.py" not in out, "no task in the suite's own skip"
+    assert "every test asked for passes" in out
+
+
 def test_the_same_bug_again_is_fixed_from_the_book_with_no_model(bug, server):
     server.replies = [UNITS_FIXED] * 3
     got = fix(bug, server, "y", "y")
@@ -1560,6 +1582,41 @@ def test_a_try_is_judged_by_the_task_s_whole_test_file_when_it_imports_another(
         input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
     )  # fmt: skip
     # every change that lets 2 equal 2 lets 3 equal 3 as well
+    assert "not a < b" in (r / "core.py").read_text(), got.stdout + got.stderr
+    assert "  kept   " not in got.stdout
+
+
+def test_fewer_failing_is_no_keep_while_the_task_s_test_is_unseen(tmp_path):
+    """sympy-14024: a try that left the function's own tests fewer failing
+    but not passing was kept, and the task's test file, which reaches the
+    function through another module, was never run: it still failed."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "core.py").write_text(
+        "def lo(a, b):\n    if not a < b:\n        raise ValueError(a)\n    return True\n"
+    )
+    (r / "api.py").write_text(
+        "from core import lo\n\n\ndef check(a, b):\n    return lo(a, b)\n"
+    )
+    (r / "test_core.py").write_text(
+        "from core import lo\n\n\ndef test_eq():\n    assert lo(2, 2)\n\n\n"
+        "def test_other_bug():\n    assert lo(1, 2) is False\n"
+    )
+    (r / "test_api.py").write_text(
+        "from api import check\n\n\ndef test_task():\n    assert check(2, 2) == 'eq'\n"
+    )
+    assert (
+        rat(
+            "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
+        ).returncode
+        == 0
+    )
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--to", r, "--code-only", "test_api.py"],
+        input="y\n", capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    # no change to lo makes check(2, 2) 'eq'
     assert "not a < b" in (r / "core.py").read_text(), got.stdout + got.stderr
     assert "  kept   " not in got.stdout
 

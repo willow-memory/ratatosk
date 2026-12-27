@@ -172,7 +172,7 @@ HUNG_FLOOR = 5
 TIMES, FLOOR, CEILING = 10, 10, 120
 #: a stack faulthandler prints: `  File "PATH", line N in NAME`
 DUMPED = re.compile(r'^\s+File "([^"]+\.py)", line (\d+) in (\w+)$')
-SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
+SECTION = seat.SECTION
 FRAME = re.compile(r"^([\w./-]+\.py):(\d+): in (\w+)$")
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
@@ -903,7 +903,9 @@ class Fix:
                 self.s.say(f"  limit  a try's tests may run {limit}s: they ended in "
                            f"{self.ended:.1f}s, and a try that loops is stopped")  # fmt: skip
                 self.limit = limit
-        return got.returncode == 0, got.stdout.strip()
+        if got.returncode == 0:
+            return True, got.stdout.strip()
+        return seat.unmarked(got.stdout.strip())
 
     def judged(self, rel: str, first: list[str] | None = None) -> tuple[bool, str]:
         """hook-checks on REL; and when no test file imports REL itself (one
@@ -1016,12 +1018,11 @@ class Fix:
             ok, words = self.judged(t.rel, first)
             after = failed_ids(words)
             # hook-checks runs the test files that import REL itself; a file
-            # of FIRST that reaches it through another module never ran
-            for f in (
-                sorted({i.split("::")[0] for i in first} - ran_files(words))
-                if ok
-                else []
-            ):
+            # of FIRST that reaches it through another module never ran, pass
+            # or fail: "fewer fail" is no keep while this task's test is
+            # unseen (2026-12-27: a None to False in sympy's __repr__ was
+            # kept so, and the task's 4 failing were 4 still)
+            for f in sorted({i.split("::")[0] for i in first} - ran_files(words)):
                 good, w = self.checks(f)
                 if not good:
                     ok, words = False, f"{words}\n{w}"

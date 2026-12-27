@@ -806,7 +806,10 @@ class Seat:
                 root=self.root,
                 **self.cap,
             )
-            said = self.shown(got.stdout.strip())
+            words = got.stdout.strip()
+            if got.returncode != 0:
+                words = unmarked(words)[1]
+            said = self.shown(words)
             if not said:
                 continue
             self.say(f"  tests  {said.splitlines()[0][:140]}")
@@ -852,8 +855,11 @@ class Seat:
                     root=self.root,
                     **self.cap,
                 )
-                said = self.shown(got.stdout.strip())
-                if got.returncode == 42 and said:
+                ok, words = (
+                    (True, "") if got.returncode != 42 else unmarked(got.stdout.strip())
+                )
+                said = self.shown(words)
+                if not ok and said:
                     self.say(f"  tests  {said.splitlines()[0][:140]}")
                     parts.append(
                         f"What the tests say of {mrel}, which {rel} imports:\n{said}"
@@ -989,6 +995,11 @@ class Seat:
         self.failed = (
             code == 0 and isinstance(doc, dict) and doc.get("decision") == "block"
         )
+        if self.failed:
+            ok, words = unmarked(words)
+            self.failed = not ok
+            if ok:
+                doc = {}
         if code != 0:
             words = f"hook-checks couldn't check it: {err.strip()}"
         if words and not quiet:
@@ -1954,6 +1965,50 @@ def kept(task: str, repo: Path) -> set[str]:
             if q is not None and q.is_file():
                 out.add(q.relative_to(repo).as_posix())
     return out
+
+
+#: a failure's section in pytest's words
+SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
+#: a suite's own word that a test is skipped or expected to fail, raised as
+#: an exception where it runs without pytest's plugin (sympy's XFAIL, skip)
+MARKER = re.compile(r"^E\s+(?:[\w.]+\.)?(?:Skipped|XFail|XPass)\b")
+
+
+def unmarked(words: str) -> tuple[bool, str]:
+    """(whether it passes, hook-checks' failing words less the failures that
+    are a suite's skip or expected failure): no code is wrong there
+    (2026-12-27: fix spent study 3's sittings on sympy's XFAIL wrapper and
+    skip, 5 tasks of 20, and the model was shown them as failing)."""
+    marked, name, last = set(), None, ""
+    for line in words.splitlines() + ["__ end __"]:
+        m = SECTION.match(line)
+        if m or line.startswith(("FAILED ", "ERROR ")):
+            if name and MARKER.match(last):
+                marked.add(name)
+            name, last = (m.group(1) if m else None), ""
+        elif name and line.startswith("E "):
+            last = line
+    if not marked:
+        return False, words
+    keep, drop = [], False
+    for line in words.splitlines():
+        m = SECTION.match(line)
+        if m:
+            drop = m.group(1) in marked
+        elif line.startswith(("FAILED ", "ERROR ")):
+            drop = False
+            parts = line.split()
+            tid = parts[1] if len(parts) > 1 else ""
+            if tid.split("::", 1)[-1].replace("::", ".") in marked:
+                continue
+        if not drop:
+            keep.append(line)
+    left = "\n".join(keep)
+    if any(s.startswith(("FAILED ", "ERROR ")) for s in keep):
+        return False, left
+    return True, re.sub(
+        r", and failed:$", ": passes, but for skips and expected failures.", left
+    )
 
 
 def is_test(p: Path) -> bool:
