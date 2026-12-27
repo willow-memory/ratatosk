@@ -61,6 +61,30 @@ def inside(repo: Path, path: str) -> Path | None:
     return None if rel.parts[:1] == (".git",) else p
 
 
+#: the most files a missing path's reply names
+BESIDE = 12
+
+
+def missing(repo: Path, p: Path, path: str, remedy: str) -> str:
+    """PATH doesn't exist: name the files of its kind in the nearest folder
+    of it that does, below the repository's top, so a guessed name is
+    answered with the real ones and not with a new file; else REMEDY."""
+    top = repo.resolve()
+    d = p.parent
+    while d != top and not d.is_dir():
+        d = d.parent
+    names = [] if d == top else sorted(
+        f.relative_to(top).as_posix() for f in d.iterdir()
+        if f.is_file() and f.suffix == p.suffix
+    )  # fmt: skip
+    if not names:
+        return problem(f"{path} does not exist.", remedy)
+    more = len(names) - BESIDE
+    shown = ", ".join(names[:BESIDE]) + (f", and {more} more" if more > 0 else "")
+    return problem(f"{path} does not exist. Beside it: {shown}.",
+                   "Read the one that holds what the task names.")  # fmt: skip
+
+
 def read(repo: Path, path: str, start: int = 1, lines_most: int = LINES,
          most: int = MOST) -> str:  # fmt: skip
     p = inside(repo, path)
@@ -68,7 +92,7 @@ def read(repo: Path, path: str, start: int = 1, lines_most: int = LINES,
         return problem(f"{path!r} is not a file of this repository.",
                        "Give a path relative to the repository; Glob finds one.")  # fmt: skip
     if not p.exists():
-        return problem(f"{path} does not exist.", "Glob or Search finds the file.")
+        return missing(repo, p, path, "Glob or Search finds the file.")
     if p.is_dir():
         return problem(f"{path} is a folder.", f"Glob {path}/* lists it.")
     lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -133,7 +157,7 @@ def edited(repo: Path, path: str, old: str, new: str) -> tuple[str | None, str]:
     if p is None:
         return None, problem(f"{path!r} is not a file of this repository.")
     if not p.is_file():
-        return None, problem(f"{path} does not exist.", "Write makes a new file.")
+        return None, missing(repo, p, path, "Write makes a new file.")
     if not isinstance(old, str):
         return None, problem("old is not text.", "Copy the text to replace from Read.")
     if not old:

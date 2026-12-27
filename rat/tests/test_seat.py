@@ -1003,6 +1003,26 @@ def test_no_to_the_undo_leaves_the_edit(repo, server):
     assert "result 1 file changed: src/tally.py" in got.stdout
 
 
+def test_an_edit_to_a_missing_file_names_the_files_beside_it(tmp_path):
+    """Asked to fix bell(n).limit, the 7B edited combinatorial/bell.py, which
+    doesn't exist; told "Write makes a new file.", it wrote one, and the fault
+    in combinatorial/numbers.py was never read (sympy-13437, 2026-12-27). A
+    missing file is answered with the files in its nearest folder."""
+    import tools
+
+    d = tmp_path / "pkg" / "comb"
+    d.mkdir(parents=True)
+    (d / "numbers.py").write_text("X = 1\n")
+    (d / "factorials.py").write_text("Y = 1\n")
+    after, why = tools.edited(tmp_path, "pkg/comb/bell.py", "a", "b")
+    assert after is None
+    assert "pkg/comb/factorials.py" in why and "pkg/comb/numbers.py" in why
+    assert "Write makes a new file" not in why
+    why = tools.read(tmp_path, "pkg/comb/sub/bell.py")
+    assert "pkg/comb/numbers.py" in why, "the nearest folder that is there"
+    assert "Glob or Search" in tools.read(tmp_path, "nowhere/bell.py")
+
+
 def test_an_empty_old_adds_new_at_the_end(repo, server):
     """Asked to add a test, the 7B sent an Edit with an empty old three times,
     refused as "old is empty." each time, until the task stopped (2026-12-19).
