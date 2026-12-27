@@ -1230,6 +1230,26 @@ def test_done_with_tests_failing_hands_them_to_fix(repo, server):
     assert "make double double" not in asked[0][0]["content"]
 
 
+def test_an_edit_that_leaves_the_tests_unable_to_load_is_put_back_for_fix(repo, server):
+    """The model's edit leaves the test file unable to be loaded, where it
+    loaded before: fix would see no test run, so it starts from the code as
+    it was (2026-12-27: a 7B's sympify returned a string, every test of
+    test_pretty.py was lost at its import, and fix found nothing to follow)."""
+    calc(repo)
+    lost = act("Edit", path="src/calc.py", old="    return x\n",
+               new="    return x\n\n\nimport nowhere_at_all\n")  # fmt: skip
+    server.replies = [act("Read", path="src/calc.py"), lost, DONE]
+    server.reply = FIXED
+    got = code(repo, server, "make double double its argument", "y", "y", hand=True)
+    assert "  back   src/calc.py as it was: with this task's change" in got.stdout, (
+        got.stdout
+    )
+    assert "  hand   1 test still fail; fix takes them" in got.stdout
+    assert got.returncode == 0, got.stdout
+    src = (repo / "src" / "calc.py").read_text()
+    assert "nowhere_at_all" not in src and "x + x" in src, src
+
+
 def test_a_model_stopped_for_a_loop_hands_its_tests_to_fix(repo, server):
     calc(repo)
     read = act("Read", path="src/calc.py")

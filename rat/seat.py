@@ -1620,6 +1620,8 @@ class Seat:
 
         f = fix.Fix(self, self.runs, tests)
         n, words = f.failing()
+        if unloaded(words):
+            f, n, words = self.put_back(fix, tests, f, n, words)
         if not n:
             return 0
         where = {s.split()[1].split("::")[0] for s in words.splitlines()
@@ -1639,6 +1641,38 @@ class Seat:
         self.rt.keep_mirror(self.box, self.repo)
         self.seen_reads = {}
         return code
+
+    def put_back(self, fix, tests, f, n: int, words: str):
+        """(fix, how many fail, what failed) once the code this task changed
+        is put back as it was, when that lets a test file it left unable to
+        be loaded load again: fix follows what the tests ran, and a file
+        lost at its import runs nothing (2026-12-27: a 7B's sympify returned
+        a string, and every test of test_pretty.py was lost). As it is,
+        when putting it back loads no more."""
+        lost = unloaded(words)
+        changed = {rel: was for rel, was in self.wrote.items()
+                   if not is_test(Path(rel)) and self.now_text(rel) != was}  # fmt: skip
+        if not changed:
+            return f, n, words
+        now = {rel: self.now_text(rel) for rel in changed}
+
+        def put(texts: dict) -> None:
+            for rel, text in texts.items():
+                if text is None:
+                    (self.repo / rel).unlink(missing_ok=True)
+                else:
+                    fix.written(self.repo / rel, text)
+
+        put(changed)
+        g = fix.Fix(self, self.runs, tests)
+        m, said = g.failing()
+        if not unloaded(said) < lost:  # no fewer lost, or others lost
+            put(now)
+            return f, n, words
+        self.say(f"  back   {', '.join(sorted(changed))} as it was: with this task's "
+                 f"change {', '.join(sorted(lost - unloaded(said)))} couldn't be loaded, "
+                 "so no test in it ran")  # fmt: skip
+        return g, m, said
 
     def tests_for(self) -> list[str]:
         """The tests fix takes: the test files the task names, when it
@@ -1978,6 +2012,13 @@ SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
 #: a suite's own word that a test is skipped or expected to fail, raised as
 #: an exception where it runs without pytest's plugin (sympy's XFAIL, skip)
 MARKER = re.compile(r"^E\s+(?:[\w.]+\.)?(?:Skipped|XFail|XPass)\b")
+
+
+def unloaded(words: str) -> set[str]:
+    """The test files pytest couldn't load (an error at collection: an
+    ERROR line that names a file, no test in it)."""
+    return {s.split()[1] for s in words.splitlines()
+            if s.startswith("ERROR ") and len(s.split()) > 1 and "::" not in s.split()[1]}  # fmt: skip
 
 
 def unmarked(words: str) -> tuple[bool, str]:

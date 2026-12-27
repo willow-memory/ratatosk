@@ -206,6 +206,10 @@ can sit here:
   a task** (the hooks have had their word on the third), **or a reply that
   isn't an action twice running** (told once, and still none), ends the
   task, said.
+- **A task that ends with tests failing** hands them to fix, below. When
+  its change left a test file unable to be loaded, where it loaded before,
+  the code it changed is put back first, said, since a file lost at its
+  import runs no test for fix to follow.
 
 ## Fix failing tests, one small task at a time
 
