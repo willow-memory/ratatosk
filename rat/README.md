@@ -284,6 +284,11 @@ the function, fixed. The rest is code:
   the function's; at most sixty a function, in that order, each compiled and
   tested, and no model asked. On 27 plants of these kinds a 3B model fixed
   the wrong name and seldom anything else, and never two swapped arguments.
+- **A minute a function for all of these.** Each try is a run of the tests,
+  and a big suite's run takes seconds: past a minute on one function, the
+  rest aren't run, and the model is asked. On sympy, 2278 such tries across
+  three studies and their check runs fixed no task, and one sweep ran out a sitting's 40 minutes
+  before the model was asked once.
 - **Its own test first.** Each try runs the task's own failing test alone
   first (hook-checks' `--first`), and the rest of the test file only when
   it passes: most tries fail, and each is known in that test's time. A

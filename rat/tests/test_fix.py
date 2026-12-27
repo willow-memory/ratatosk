@@ -1215,6 +1215,29 @@ def test_a_try_s_tests_are_given_ten_times_the_first_run_s_time(monkeypatch):
     assert f.limit == fixpy.CEILING, "never more than hook-checks' own"
 
 
+def test_code_s_own_tries_on_one_function_stop_at_their_time(monkeypatch):
+    """2026-12-27: sympy-14817's sweep tried 60 swaps of parse_expr's
+    arguments, each a run of test_pretty, and the 7B was never asked before
+    the sitting's 40 minutes were out. None of 2278 such tries across the
+    studies fixed a task."""
+    import time as clock
+    from types import SimpleNamespace
+
+    import fix as fixpy
+
+    said = []
+    f = fixpy.Fix.__new__(fixpy.Fix)
+    f.s, f.recalled = SimpleNamespace(say=said.append), False
+    f.tested = lambda t, code: (clock.sleep(0.05), (False, "", 1))[1]
+    tries = [(f"edit   `a` to `b{i}`", f"code {i}") for i in range(40)]
+    monkeypatch.setattr(fixpy, "CODE_SECONDS", 0.3)
+    assert f.stage(None, tries, clock.monotonic() + fixpy.CODE_SECONDS) == []
+    assert 3 <= len(said) < 12 and f.cut, said
+    said.clear()
+    assert f.stage(None, tries[:5]) == [] and len(said) == 5, "no time given, no cap"
+    assert not f.cut
+
+
 def test_a_wrong_value_from_a_function_that_returned_is_found_down_the_graph(tmp_path):
     """The traceback lands in pad, which raised; the bug is in size, which
     pad called and which had returned: no frame shows it. call-graph does."""

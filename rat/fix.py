@@ -126,6 +126,11 @@ SWAPS = {"+": ("-",), "-": ("+",), "*": ("/",), "/": ("*", "//"), "//": ("/",),
 #: the most changes of one statement tried on one function, after the
 #: one-token ones
 STATEMENTS = 60
+#: the most seconds code's own tries (the book, the shapes, the swaps and
+#: edits) take on one function before the model is asked: each is a run of
+#: the tests, and a big suite's run takes seconds (2026-12-27: sympy-14817's
+#: sweep ran out the sitting's 40 minutes, and the 7B was never asked)
+CODE_SECONDS = 60
 #: the most failed tries a sitting remembers, so as not to run them again
 TRIED_BEFORE = 20000
 #: the most tests the trim of one model fix runs
@@ -1162,15 +1167,19 @@ class Fix:
         return small
 
     def stage(
-        self, t: Target, tries: list[tuple[str, str]]
+        self, t: Target, tries: list[tuple[str, str]], until: float | None = None
     ) -> list[tuple[str, bool, int]]:
         """Each (label, code) tested and said; the one that leaves the fewest
         tests failing, then one that leaves no name set and never read
         (`unread`), first of equals, as [(code, True, left)], or []. A pass
         that leaves such a name doesn't end the stage: the rest are tried
-        for one that doesn't."""
-        best, rank, again = None, None, 0
+        for one that doesn't. Past UNTIL (time.monotonic's), none is begun,
+        and `cut` says so."""
+        best, rank, again, self.cut = None, None, 0, False
         for label, code in tries:
+            if until is not None and time.monotonic() > until:
+                self.cut = True
+                break
             ok, _, left = self.tested(t, code)
             if self.recalled:
                 again += 1
@@ -1291,14 +1300,21 @@ class Fix:
             tuple[str, bool, int]
         ] = []  # (code, passes, how many tests still fail)
         booked = False
-        for stage, why in ((kept, "a kept fix passes"), (own, "code's own fix passes"),
-                           (shapes, "a fix most people make passes"),
-                           (every, "a one-token change passes"),
-                           (stmts, "a change of one statement passes")):  # fmt: skip
-            got = self.stage(t, stage)
+        until = time.monotonic() + CODE_SECONDS
+        stages = ((kept, "a kept fix passes"), (own, "code's own fix passes"),
+                  (shapes, "a fix most people make passes"),
+                  (every, "a one-token change passes"),
+                  (stmts, "a change of one statement passes"))  # fmt: skip
+        for k, (stage, why) in enumerate(stages):
+            got = self.stage(t, stage, until)
             if got:
                 booked = stage is kept
                 say(f"  no model was asked: {why}")
+                break
+            if time.monotonic() > until:
+                if self.cut or any(rest for rest, _ in stages[k + 1 :]):
+                    say(f"  enough code's own tries took their {CODE_SECONDS}s here; "
+                        "the rest aren't run")  # fmt: skip
                 break
         asked = 0
         for i, (name, ask, runs) in enumerate([] if got else self.rungs):
