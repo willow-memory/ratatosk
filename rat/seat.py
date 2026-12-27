@@ -97,6 +97,7 @@ import ast
 import difflib
 import hashlib
 import json
+import os
 import re
 import sys
 import textwrap
@@ -475,7 +476,9 @@ class Seat:
         self.memory = (
             memory  # what a run of the tests may take, in bytes; None: no limit
         )
-        self.cap = runtime.capped(memory)  # subprocess.run's arguments that hold it
+        self.cap = tested(
+            runtime.capped(memory)
+        )  # subprocess.run's arguments for a test run
         self.stuck = stuck  # the same action asked this many times ends the task
         self.flip_limit = flips  # a file put back failing this many times ends the task
         self.window = window or BASE  # the model's window, in tokens
@@ -736,7 +739,7 @@ class Seat:
         self.small = card.get("mend lines", SMALL)
         self.runs = card.get("fix runs", RUNS)
         self.memory = card.get("test memory", self.rt.memory() // 2 or None)
-        self.cap = self.rt.capped(self.memory)
+        self.cap = tested(self.rt.capped(self.memory))
         window, self.where = window_of(self.root, self.url, self.model, card)
         if window is None:
             self.where = f"{self.where}; {BASE} taken"
@@ -2012,6 +2015,10 @@ SECTION = re.compile(r"^_{3,} (\S+?) _{3,}$")
 #: a suite's own word that a test is skipped or expected to fail, raised as
 #: an exception where it runs without pytest's plugin (sympy's XFAIL, skip)
 MARKER = re.compile(r"^E\s+(?:[\w.]+\.)?(?:Skipped|XFail|XPass)\b")
+#: the same word as the reason on pytest's FAILED line, past the test's id
+MARKED_LINE = re.compile(r"^FAILED \S+ - (?:[\w.]+\.)?(?:Skipped|XFail|XPass)\b")
+#: the terminal width a test run is given, so a FAILED line isn't cut
+WIDE = 500
 
 
 def unloaded(words: str) -> set[str]:
@@ -2019,6 +2026,15 @@ def unloaded(words: str) -> set[str]:
     ERROR line that names a file, no test in it)."""
     return {s.split()[1] for s in words.splitlines()
             if s.startswith("ERROR ") and len(s.split()) > 1 and "::" not in s.split()[1]}  # fmt: skip
+
+
+def tested(cap: dict) -> dict:
+    """CAP, the arguments that hold a test run, with a terminal wide enough
+    that pytest's FAILED line keeps its reason whole: hook-checks shows only
+    the first failures in full, and the rest are known by that line alone
+    (2026-12-27: sympy-15011's 29 skips for want of numpy, cut to 80
+    columns, were handed to fix as 22 failing tests)."""
+    return {**cap, "env": {**os.environ, "COLUMNS": str(WIDE)}}
 
 
 def unmarked(words: str) -> tuple[bool, str]:
@@ -2035,7 +2051,7 @@ def unmarked(words: str) -> tuple[bool, str]:
             name, last = (m.group(1) if m else None), ""
         elif name and line.startswith("E "):
             last = line
-    if not marked:
+    if not marked and not any(MARKED_LINE.match(s) for s in words.splitlines()):
         return False, words
     keep, drop = [], False
     for line in words.splitlines():
@@ -2046,7 +2062,9 @@ def unmarked(words: str) -> tuple[bool, str]:
             drop = False
             parts = line.split()
             tid = parts[1] if len(parts) > 1 else ""
-            if tid.split("::", 1)[-1].replace("::", ".") in marked:
+            if tid.split("::", 1)[-1].replace("::", ".") in marked or MARKED_LINE.match(
+                line
+            ):
                 continue
         if not drop:
             keep.append(line)

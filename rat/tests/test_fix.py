@@ -134,6 +134,32 @@ def test_a_suite_s_own_skip_and_expected_failure_are_no_failure(bug, server):
     assert "every test asked for passes" in out
 
 
+def test_skips_past_what_the_checks_show_whole_are_no_failure(bug, server):
+    # 2026-12-27: sympy-15011's lambdify tests skip 29 times for want of
+    # numpy; hook-checks shows the first few whole, and the rest only on
+    # their FAILED line, cut to the terminal's width: fix was handed 22
+    (bug / "src" / "marks.py").write_text(
+        "class Skipped(Exception):\n    pass\n\n\n"
+        "def skip(why):\n    raise Skipped(why)\n"
+    )
+    units = bug / "tests" / "test_units.py"
+    units.write_text(
+        "from marks import skip\n"
+        + units.read_text()
+        + "".join(
+            f"\n\ndef test_a_long_name_for_a_test_that_needs_numpy_{i}():\n"
+            "    skip('numpy not installed')\n"
+            for i in range(30)
+        )
+    )
+    server.replies = [UNITS_FIXED] * 3 + [CLIENT_FIXED] * 3
+    got = fix(bug, server, "y", "y")
+    out = got.stdout
+    assert got.returncode == 0, out + got.stderr
+    assert "needs_numpy" not in out, "no skip is a failure"
+    assert "every test asked for passes" in out
+
+
 def test_the_same_bug_again_is_fixed_from_the_book_with_no_model(bug, server):
     server.replies = [UNITS_FIXED] * 3
     got = fix(bug, server, "y", "y")
