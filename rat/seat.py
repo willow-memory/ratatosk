@@ -104,9 +104,15 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import warnings
 from pathlib import Path
 
 import tools
+
+# A repository's own "\S" in a plain string is its business: parsing it is
+# no cause to print a warning, here or in fix (2026-12-25: 1,914 of a
+# sitting's 2,081 lines; 2026-12-27: fourteen at each edit of sympy's latex.py)
+warnings.filterwarnings("ignore", category=SyntaxWarning)
 
 TOOLS = ("Search", "Read", "Glob", "Ask", "Edit", "Write", "Bash", "Done")
 #: what each action takes, beside its "why"

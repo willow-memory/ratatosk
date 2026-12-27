@@ -436,6 +436,17 @@ def test_an_edit_that_doesnt_compile_is_said_and_never_made(repo, server):
     assert (repo / "src/net.py").read_text() == before
 
 
+def test_a_repository_s_odd_escape_is_no_warning_at_an_edit(repo, server):
+    """A file's own "\\S" in a plain string is its business: the compile an
+    edit is checked by prints no SyntaxWarning (2026-12-27: sympy's latex.py
+    printed fourteen lines of them at each edit of it)."""
+    (repo / "src/net.py").write_text('WORD = "\\S+"\n' + NET)
+    server.replies = [READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "SyntaxWarning" not in got.stdout + got.stderr
+
+
 def test_an_edit_that_changes_nothing_is_never_asked(repo, server):
     same = act("Edit", path="src/net.py", old="RETRY_LIMIT = 3", new="RETRY_LIMIT = 3")
     server.replies = [READ, same, DONE]
