@@ -322,6 +322,31 @@ def test_serve_starts_again_a_server_the_machine_killed(tmp_path):
     assert "killed 4 times; not started again" in got.stdout and got.returncode == 137
 
 
+def test_serve_says_a_build_for_another_cpu_and_starts_nothing_again(tmp_path):
+    """An illegal instruction (signal 4) is a build for another CPU, not a
+    lack of memory, and starting it again ends the same way (2026-12-27: a
+    container moved to another machine, and serve said "out of memory, most
+    likely" four times)."""
+    if os.name != "posix":
+        return
+    weights = gguf(tmp_path / "coder7b.gguf")
+    runs = tmp_path / "runs"
+    py = tmp_path / "py"
+    py.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-c" ]; then exit 0; fi\n'
+        f"echo x >> {runs}\n"
+        "kill -4 $$\n"
+    )
+    py.chmod(0o755)
+    got = rat("serve", weights, "--python", py)
+    assert len(runs.read_text().splitlines()) == 1, got.stdout
+    assert "out of memory" not in got.stdout
+    assert "an instruction this CPU hasn't" in got.stdout, got.stdout
+    assert "--no-binary llama-cpp-python" in got.stdout
+    assert got.returncode == 132
+
+
 def test_the_passages_an_answer_cites_are_numbered_as_it_was_sent_them(
     monkeypatch, capsys
 ):

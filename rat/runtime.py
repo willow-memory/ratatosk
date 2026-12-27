@@ -137,6 +137,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1180,6 +1181,14 @@ def serve(argv: list[str]) -> int:
             code = subprocess.run(cmd, check=False).returncode
         except KeyboardInterrupt:
             return ALIVE
+        if code == -signal.SIGILL:
+            # a build for another CPU: starting it again ends the same way
+            # (2026-12-27: a container moved to another machine)
+            print(f"serve  the server stopped at an instruction this CPU hasn't (signal "
+                  f"{-code}): its llama-cpp-python was built for another machine; build it "
+                  f"for this one with `{py} -m pip install --force-reinstall --no-deps "
+                  "--no-binary llama-cpp-python llama-cpp-python`", flush=True)  # fmt: skip
+            return 128 - code
         if code >= 0 or again == RESTARTS:  # it ended itself, or the restarts ran out
             break
         print(f"serve  the server was killed (signal {-code}; out of memory, most likely); "
