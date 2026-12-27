@@ -468,6 +468,7 @@ class Seat:
         self.went: dict = {}  # each file as an edit left it failing, the step it did, a task
         self.flips = 0  # the edits that put a file back as one before left it failing
         self.keep: set = set()  # the files a task says not to change, refused
+        self.kept_off = False  # the last action was such a refused edit
         self.tried_before: dict = {}  # fix's tries that failed, by what the repository was
         self.mend = False  # whether code mended what the last edit left failing
         self.mends = mends  # whether code tries to mend a small edit's failure
@@ -1244,6 +1245,7 @@ class Seat:
         if t in ("Edit", "Write") and p.relative_to(repo).as_posix() in self.keep:
             rel = p.relative_to(repo).as_posix()
             self.say(f"  refused {rel}: the task says not to change it")
+            self.kept_off = True
             return (f"Refused: the task says not to change {rel}, so it wasn't changed. "
                     "Change the code it tests, or Done.")  # fmt: skip
         if t == "Read":
@@ -1561,10 +1563,13 @@ class Seat:
             if why and why.lower() != "next":
                 self.say(f"  thinks {why[:200]}")  # the model's own word for the step
             self.say(f"  {line_of(act)}")
+            was = self.tried
             if act["tool"] in ("Edit", "Write", "Bash"):
                 self.tried = True
-            self.reread, self.asked = False, False
+            self.reread, self.asked, self.kept_off = False, False, False
             seen = self.shown(self.act(act))
+            if self.kept_off:  # a refused edit to a kept file changed nothing
+                self.tried = was
             first_line = seen.splitlines()[0] if seen else ""
             if (
                 act["tool"] in ("Edit", "Write", "Bash")

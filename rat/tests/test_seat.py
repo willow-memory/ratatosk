@@ -1956,6 +1956,21 @@ def test_done_with_nothing_changed_while_the_named_tests_fail_is_sent_back(
     assert len(server.sent) == 2
 
 
+def test_a_refused_edit_is_no_change_when_done_is_weighed(repo, server):
+    """The 7B's one edit was to the test file the task keeps, refused, then
+    Done: "Task cannot be completed" ended the sitting as if it had tried
+    (sympy-14817, 2026-12-27). A refused edit changes nothing: the Done is
+    sent back as any Done with nothing changed is."""
+    tested(repo)
+    cheat = act("Edit", path="tests/test_net.py", old="import", new="import")
+    server.replies = [cheat, DONE, DONE]
+    got = code(repo, server,
+               "make tests/test_net.py pass. Don't change tests/test_net.py.")  # fmt: skip
+    assert "  refused tests/test_net.py" in got.stdout
+    assert "Nothing was changed, and tests/test_net.py fail now" in told(server, 2)
+    assert "stopped: it said Done, and nothing was changed" in got.stdout
+
+
 def test_done_with_nothing_changed_is_an_answer_when_no_named_test_fails(repo, server):
     """A question, or a task whose named tests pass: Done with nothing
     changed is the model's answer, as before."""
