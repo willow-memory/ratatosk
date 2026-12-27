@@ -287,8 +287,8 @@ the function, fixed. The rest is code:
 - **A minute a function for all of these.** Each try is a run of the tests,
   and a big suite's run takes seconds: past a minute on one function, the
   rest aren't run, and the model is asked. On sympy, 2278 such tries across
-  three studies and their check runs fixed no task, and one sweep ran out a sitting's 40 minutes
-  before the model was asked once.
+  three studies and their check runs fixed no task, and one sweep ran out
+  a sitting's 40 minutes before the model was asked once.
 - **Its own test first.** Each try runs the task's own failing test alone
   first (hook-checks' `--first`), and the rest of the test file only when
   it passes: most tries fail, and each is known in that test's time. A

@@ -1219,7 +1219,7 @@ def test_code_s_own_tries_on_one_function_stop_at_their_time(monkeypatch):
     """2026-12-27: sympy-14817's sweep tried 60 swaps of parse_expr's
     arguments, each a run of test_pretty, and the 7B was never asked before
     the sitting's 40 minutes were out. None of 2278 such tries across the
-    studies fixed a task."""
+    studies and their check runs fixed a task."""
     import time as clock
     from types import SimpleNamespace
 
