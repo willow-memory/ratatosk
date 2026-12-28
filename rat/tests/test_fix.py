@@ -1800,3 +1800,23 @@ def test_issue_words_are_refused_with_no_model_to_read_them(tmp_path):
     got = rat("fix", "--box", tmp_path / "box", "--code-only", "--to", r,
               "--issue", issue)  # fmt: skip
     assert got.returncode == 2 and "refused" in got.stderr
+
+
+def test_a_name_is_looked_for_in_the_files_as_they_are_now(tmp_path, monkeypatch):
+    """Only a file with the name after a `def` is parsed (sympy: five minutes
+    to write one prompt), and a file changed since is read again."""
+    import fix as fixes
+
+    (tmp_path / "a.py").write_text("class A:\n    def one(self):\n        pass\n")
+    (tmp_path / "b.py").write_text("def two():\n    return one\n")
+    (tmp_path / "c.py").write_text("def one(:\n")  # doesn't parse: holds none
+    parsed, parse = [], fixes.ast.parse
+    monkeypatch.setattr(
+        fixes.ast, "parse", lambda s, *a, **k: parsed.append(s) or parse(s, *a, **k)
+    )
+    p, n = fixes.defined(tmp_path, "one")
+    assert (p.name, n.lineno) == ("a.py", 2)
+    assert len(parsed) == 2 and not any("def two" in s for s in parsed)
+    assert fixes.defined(tmp_path, "three") is None and len(parsed) == 2
+    (tmp_path / "b.py").write_text("def two():\n    pass\n\n\ndef one():\n    pass\n")
+    assert fixes.defined(tmp_path, "one") is None, "two places now"

@@ -95,6 +95,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import functools
 import hashlib
 import io
 import json
@@ -499,15 +500,30 @@ def main_of(p: Path):
     return None
 
 
+@functools.lru_cache(maxsize=None)
+def def_names(p: Path, mtime_ns: int, size: int) -> frozenset:
+    """Each name after a `def` in P's text, as P was at MTIME_NS and SIZE."""
+    try:
+        text = p.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return frozenset()
+    return frozenset(re.findall(r"\bdef[\s\\]+(\w+)", text))
+
+
 def defined(repo: Path, name: str):
     """(file, def) of the one top-level function, or class's method, NAME in
     the repository's code; None when it defines none, or more than one: a
     name defined in many places doesn't say which of them runs (sympy-11870:
-    the test's `.rewrite(` was taken for fp_groups.rewrite)."""
+    the test's `.rewrite(` was taken for fp_groups.rewrite). Only a file whose
+    text has the name after a `def` is parsed: a prompt asks for each name its
+    function uses, and parsing all of sympy for each took five minutes."""
     got = None
     for p in sorted(repo.rglob("*.py")):
         rel = p.relative_to(repo)
         if seat.SKIP & set(rel.parts) or seat.is_test(rel):
+            continue
+        st = p.stat()
+        if name not in def_names(p, st.st_mtime_ns, st.st_size):
             continue
         try:
             tree = ast.parse(p.read_text(encoding="utf-8"))
