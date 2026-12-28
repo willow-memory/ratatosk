@@ -213,7 +213,7 @@ can sit here:
 
 ## Fix failing tests, one small task at a time
 
-    python runtime.py fix --box BOX --url URL --model NAME [--to REPO] [--runs N] [TEST ...]
+    python runtime.py fix --box BOX --url URL --model NAME [--to REPO] [--runs N] [--issue FILE] [TEST ...]
     python runtime.py fix --box BOX --code-only [--to REPO] [TEST ...]
 
 A small model isn't given a job and left to plan it. It is given one task:
@@ -225,6 +225,14 @@ the function, fixed. The rest is code:
   lands in the deepest function of the repository's own code in its trail,
   or, when the trail stops in the test, a function the failing line calls.
   What another target's file imports goes first.
+- **When there are words to go by, they come first**: the task you typed to
+  `code`, or a bug report in `--issue FILE`. The functions the failing tests
+  ran are ranked by those words, and the first eight are each given a fix
+  you allowed before, code's own near name, and the model once, with the
+  words in what it reads. When none of those fixes it, the rest goes on as
+  without words. The tests for one bug in a big project run hundreds of
+  functions, and its trail often stops in the test; the report usually names
+  what is wrong.
 - **When no try fixes where it lands, or above it**, what that function
   calls is tried next, up to three, in the order it calls them, from
   Willow's call-graph: a function that handed it a wrong value has

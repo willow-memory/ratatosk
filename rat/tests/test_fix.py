@@ -1686,3 +1686,84 @@ def test_a_name_defined_in_more_than_one_place_is_no_target(tmp_path):
     assert fx.defined(tmp_path, "rewrite") is None
     p, f = fx.defined(tmp_path, "exptrigsimp")
     assert (p.name, f.name) == ("trig.py", "exptrigsimp")
+
+
+def shop(tmp_path):
+    """Two functions the failing test runs, no trail to either: the total is
+    wrong in `add_tax`, and `subtotal`, right, is run by it as often."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "shop.py").write_text(
+        "def subtotal(prices):\n    return sum(prices)\n\n\n"
+        "def add_tax(amount):\n    rate = 7\n    return amount + rate\n\n\n"
+        "def total(prices):\n    return add_tax(subtotal(prices))\n"
+    )
+    (r / "test_shop.py").write_text(
+        "import shop\n\n\ndef test_total():\n"
+        "    got = [shop.total([100, 100])]\n    assert got == [214]\n"
+    )
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--mirror", r).returncode == 0  # fmt: skip
+    issue = tmp_path / "issue.txt"
+    issue.write_text("The tax is a flat 7 and should be 7 percent of the amount.")
+    return r, issue
+
+
+TAXED = "```python\ndef add_tax(amount):\n    return amount * 107 / 100\n```"
+
+
+def test_with_the_task_s_words_the_model_is_asked_first_where_they_fit(tmp_path, server):  # fmt: skip
+    r, issue = shop(tmp_path)
+    server.replies = [TAXED]
+    got = fix(r, server, "y", tests=("--issue", str(issue)))
+    assert got.returncode == 0, got.stdout + got.stderr
+    out = got.stdout
+    assert "  words  the " in out
+    assert out.split("  task   ")[1].startswith("add_tax in shop.py:5"), out
+    first = server.sent[0]["messages"][0]["content"]
+    assert "What is wrong:\nThe tax is a flat 7" in first
+    assert "  shape  " not in out and "  swap   " not in out, "the model came first"
+    assert "107 / 100" in (r / "shop.py").read_text()
+
+
+def test_the_greedy_run_the_words_asked_isnt_asked_again(tmp_path, server):
+    """No function's one asking fixes it, so the trail and code's tries come
+    as without words; the model's runs there begin at the second."""
+    r, issue = shop(tmp_path)
+    server.replies = ["I can't."] * 40
+    got = fix(r, server, tests=("--issue", str(issue)))
+    assert got.returncode == 42, got.stdout + got.stderr
+    asked = [
+        (m["messages"][0]["content"], m["temperature"])
+        for m in server.sent
+        if m["temperature"] == 0
+    ]
+    assert asked and len(asked) == len(set(asked)), "each greedy question once"
+    assert any(m["temperature"] for m in server.sent), "then its other runs"
+    assert (r / "shop.py").read_text().count("rate = 7") == 1, "nothing changed"
+
+
+def test_your_no_to_what_the_words_found_ends_it(tmp_path, server):
+    r, issue = shop(tmp_path)
+    server.replies = [TAXED] * 9
+    got = fix(r, server, "n", tests=("--issue", str(issue)))
+    assert got.returncode == 42
+    assert got.stdout.count("allow?") == 1, got.stdout
+    assert "rate = 7" in (r / "shop.py").read_text()
+
+
+def test_words_rank_by_the_parts_of_a_name_and_leave_out_what_holds_none():
+    import fix as fixes
+
+    codes = ["def _print_MatAdd(self): pass", "def other(self): pass", "x = 1"]
+    assert fixes.by_words("MatAdd prints wrong", codes)[0] == 0
+    assert 2 not in fixes.by_words("MatAdd prints wrong", codes)
+    assert fixes.by_words("nothing here fits", ["zzz"]) == []
+    assert fixes.by_words("words", []) == []
+
+
+def test_issue_words_are_refused_with_no_model_to_read_them(tmp_path):
+    r, issue = shop(tmp_path)
+    got = rat("fix", "--box", tmp_path / "box", "--code-only", "--to", r,
+              "--issue", issue)  # fmt: skip
+    assert got.returncode == 2 and "refused" in got.stderr

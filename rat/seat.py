@@ -1630,7 +1630,7 @@ class Seat:
             return 0 if quiet else 42
         import fix  # fix imports this module
 
-        f = fix.Fix(self, self.runs, tests)
+        f = fix.Fix(self, self.runs, tests, issue=getattr(self, "said_task", ""))
         n, words = f.failing()
         if unloaded(words):
             f, n, words = self.put_back(fix, tests, f, n, words)
@@ -1676,7 +1676,7 @@ class Seat:
                     fix.written(self.repo / rel, text)
 
         put(changed)
-        g = fix.Fix(self, self.runs, tests)
+        g = fix.Fix(self, self.runs, tests, issue=f.issue)
         m, said = g.failing()
         if not unloaded(said) < lost:  # no fewer lost, or others lost
             put(now)

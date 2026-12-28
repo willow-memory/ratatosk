@@ -3,7 +3,8 @@ Python 3.9+.
 
     python runtime.py fix --box BOX [--url URL --model NAME]
                           [--layered MODEL --layers DIR --layered-python PY]
-                          [--to REPO] [--python PY] [--runs N] [--model-only] [TEST ...]
+                          [--to REPO] [--python PY] [--runs N] [--issue FILE]
+                          [--model-only] [TEST ...]
        python runtime.py fix --box BOX --code-only [--to REPO] [--python PY] [TEST ...]
 
 A small model is given one task and nothing else to do: THIS IS YOUR TASK.
@@ -18,6 +19,11 @@ answers with that function, fixed. Everything else is code:
 - **When no trail places it.** Willow's suspects ranks the functions the
   failing tests ran and the passing ones didn't; the first is the task, and
   the next two follow when no try fixes it.
+- **When there are words to go by** (the task typed to `rat code`, or
+  `--issue FILE`): before any of that, the functions a failing test ran are
+  ranked by those words (`worded`), and the first WORDED are each given a
+  fix you allowed before, code's own near name, and the model once, with the
+  words in what it reads. Only then the trail, and code's own tries.
 - **In what order.** A function in a file another target's file imports goes
   first, so a wrong value from below is fixed before what uses it.
 - **What it reads.** The functions it calls from the repository and the
@@ -101,6 +107,7 @@ import textwrap
 import time
 import tokenize
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
 import seat
@@ -153,6 +160,16 @@ DOWN = 3  # how many of what it calls are tried, when no try fixes it or its up
 #: model is asked of the first few: a bad value set in one function (a
 #: constructor) can fail in many others, and rank below them
 SWEEP = 8
+#: how many functions, ranked by the task's words, the model is asked of once
+#: before the trail is followed. On 31 sympy fixes (2026-12-28) the function
+#: was in the first 8 for 16 by the words, 10 by the trail and 6 by the
+#: suspects' own order; and of the 5 the 7B fixed when handed the function, it
+#: fixed all 5 at its first try, so once is what it is asked here.
+WORDED = 8
+#: more functions than any test runs: suspects asked for all it has
+EVERYONE = 1_000_000
+#: the most characters of the task's words the model reads
+WORDS_MOST = 3000
 #: hook-checks' words when no test file imports the one it was given
 NO_TEST = "no test file imports it"
 #: hook-checks' words when the tests never ended
@@ -837,6 +854,43 @@ def unread_sets(code: str, dead: set[str]) -> list[tuple[int, int]]:
     return sorted(out, reverse=True)
 
 
+def split_words(text: str) -> list[str]:
+    """TEXT's words as code and prose share them: `_print_MatAdd` is print,
+    mat, add and itself, so an issue that says MatAdd finds it."""
+    out = []
+    for w in re.findall(r"[A-Za-z_]\w*", text):
+        parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", w)
+        out += [x.lower() for x in parts]
+        if len(parts) > 1:
+            out.append(w.lower())
+    return out
+
+
+def by_words(text: str, codes: list[str]) -> list[int]:
+    """CODES' places in the order TEXT's words rank them, by BM25: a word
+    few of them hold counts for more, and a long one's count for less.
+    Those holding none of its words are left out."""
+    docs = [Counter(split_words(c)) for c in codes]
+    held = Counter(w for d in docs for w in d)
+    mean = sum(sum(d.values()) for d in docs) / len(docs) if docs else 0
+    score = []
+    for d in docs:
+        size = 1.2 * (0.25 + 0.75 * sum(d.values()) / mean) if mean else 0
+        score.append(
+            sum(
+                math.log(1 + (len(docs) - held[w] + 0.5) / (held[w] + 0.5))
+                * d[w]
+                * 2.2
+                / (d[w] + size)
+                for w in sorted(set(split_words(text)))
+                if w in d
+            )
+        )
+    return [
+        i for i in sorted(range(len(docs)), key=lambda i: (-score[i], i)) if score[i]
+    ]
+
+
 def leaf_first(repo: Path, ts: list[Target]) -> list[Target]:
     """A target whose file another target's file imports goes before it."""
     below = {t.p: set(seat.imported(repo, t.p)) for t in ts}
@@ -860,6 +914,7 @@ class Fix:
         tests: list[str],
         model_only: bool = False,
         rungs=None,
+        issue: str = "",
     ):
         self.s, self.runs, self.tests, self.model_only = s, runs, tests, model_only
         # the ladder: (its name, ask(text, run) -> reply, its runs), climbed
@@ -869,6 +924,8 @@ class Fix:
             (s.model, lambda text, run: post(s.url, s.model, text, run, s.sizes["fix reply"]),
              runs)  # fmt: skip
         ]  # fmt: skip
+        self.issue = issue.strip()  # the task's words, when there are any
+        self.asked_once: set = set()  # each function `worded` asked the model of
         self.base: set[str] = set()
         self.bases: dict[
             str, set[str]
@@ -983,7 +1040,12 @@ class Fix:
     def tried(self, t: Target, run: int, ask) -> tuple[str, bool, str, int]:
         """(the code it gave, whether its tests pass, what they said, how
         many tests still fail)."""
-        text = (f"{TASK}\n\nWhat fails:\n{self.s.shown(t.failure)}\n\n"
+        wrong = (
+            f"What is wrong:\n{self.s.shown(self.issue[:WORDS_MOST])}\n\n"
+            if self.issue
+            else ""
+        )
+        text = (f"{TASK}\n\n{wrong}What fails:\n{self.s.shown(t.failure)}\n\n"
                 f"The code, from {t.rel}:\n```python\n{self.s.shown(t.source())}\n```\n\n")  # fmt: skip
         used = uses(t)
         if used:
@@ -1261,7 +1323,9 @@ class Fix:
             return list(tries)
         return sorted(tries, key=lambda x: x[0].strip() not in self.near)
 
-    def one(self, t: Target) -> bool:
+    def one(self, t: Target, once: bool = False) -> bool:
+        """T, tried: code's own fixes, then the model. ONCE: only a fix you
+        allowed before and code's own near name, then the first rung once."""
         say = self.s.say
         say(f"  task   {t.name} in {t.rel}:{t.first}")
         self.unfixed = False  # set when no try passed, not when you said no
@@ -1296,6 +1360,8 @@ class Fix:
                  for a, b, c in self.nearest(edits(textwrap.dedent(t.source()) + "\n",
                                                    attrs_of(t.p, t.line)) if code_only else [])
                  if t.put(c) not in listed][:STATEMENTS]  # fmt: skip
+        if once:
+            shapes, every, stmts = [], [], []
         got: list[
             tuple[str, bool, int]
         ] = []  # (code, passes, how many tests still fail)
@@ -1317,20 +1383,25 @@ class Fix:
                         "the rest aren't run")  # fmt: skip
                 break
         asked = 0
-        for i, (name, ask, runs) in enumerate([] if got else self.rungs):
+        rungs = self.rungs[:1] if once else self.rungs
+        for i, (name, ask, runs) in enumerate([] if got else rungs):
             if i:
                 say(
                     f"  climb  no run of {self.rungs[i - 1][0]} fixed {t.name}; {name} next"
                 )
-            for run in range(runs):
+            # the first run is greedy: asked the same again, it says the same
+            begin = int(i == 0 and runs > 1 and not once and t.key in self.asked_once)
+            for run in range(begin, 1 if once else runs):
                 try:
                     code, ok, words, left = self.tried(t, run, ask)
                 except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
                     say(f"  the model didn't answer: {name} ({e.__class__.__name__})")
-                    if i == len(self.rungs) - 1 and not any(ok for _, ok, _ in got):
+                    if i == len(rungs) - 1 and not any(ok for _, ok, _ in got):
                         return False
                     break
                 asked += 1
+                if once:
+                    self.asked_once.add(t.key)
                 got.append((code, ok, left))
                 said = "passes" if ok and not left else f"passes, {left} other still failing" if ok else (
                     words.splitlines()[0][:120] if words else "fails")  # fmt: skip
@@ -1386,6 +1457,7 @@ class Fix:
         written(t.p, after)
         self.bases.clear()
         self.around.clear()
+        self.asked_once.clear()
         self.graph = None
         if not booked:
             self.keep(t, was, textwrap.dedent(chosen))
@@ -1404,24 +1476,9 @@ class Fix:
                 "  suspects not asked: the tests hang, so their run would never end"
             )
             return []
-        py = ["--python", self.s.python] if self.s.python else []
-        got = self.s.rt.willow(SUSPECTS, "--repo", self.s.repo, *py, "--json", "--most", str(SWEEP),
-                               *self.tests, root=self.s.root, **self.s.cap)  # fmt: skip
-        if got.returncode == 2:
-            self.s.say(f"  suspects {got.stderr.strip()}")
-        if got.returncode != 0:
-            return []
-        first = failures(said)
-        failure = "\n".join(first[0][1]).strip() if first else said.strip()
         out: list[Target] = []
         ranks: list[dict] = []
-        for g in json.loads(got.stdout):
-            p = tools.inside(self.s.repo, g["path"])
-            fn = next((f for f in defs(p) if f.name == g["name"]
-                       and span(f)[0] == g["line"]), None) if p and p.is_file() else None  # fmt: skip
-            if fn is None or (p, span(fn)[0]) in done:
-                continue
-            t = Target(self.s.repo, p, fn, failure)
+        for t, g in self.ran(said, SWEEP, done):
             t.why = f"{t.name} is the next suspect"
             out.append(t)
             g["at"] = f"{t.name} in {t.rel}:{t.first}"
@@ -1435,6 +1492,61 @@ class Fix:
         out[0].up = out[1 : UP + 1]
         out[0].rest = out[UP + 1 : SWEEP]
         return out[:1]
+
+    def ran(self, said: str, most: int, done: set) -> list[tuple[Target, dict]]:
+        """(target, suspects' row) of the functions the failing tests ran, at
+        most MOST, in suspects' order, each given the first failure."""
+        py = ["--python", self.s.python] if self.s.python else []
+        got = self.s.rt.willow(SUSPECTS, "--repo", self.s.repo, *py, "--json", "--most", str(most),
+                               *self.tests, root=self.s.root, **self.s.cap)  # fmt: skip
+        if got.returncode == 2:
+            self.s.say(f"  suspects {got.stderr.strip()}")
+        if got.returncode != 0:
+            return []
+        first = failures(said)
+        failure = "\n".join(first[0][1]).strip() if first else said.strip()
+        out, read = [], {}  # each file parsed once
+        for g in json.loads(got.stdout):
+            p = tools.inside(self.s.repo, g["path"])
+            if p is None or not p.is_file():
+                continue
+            if p not in read:
+                read[p] = {(f.name, span(f)[0]): f for f in defs(p)}
+            fn = read[p].get((g["name"], g["line"]))
+            if fn is not None and (p, g["line"]) not in done:
+                out.append((Target(self.s.repo, p, fn, failure), g))
+        return out
+
+    def worded(self, said: str) -> list[Target]:
+        """The functions the failing tests ran, in the order the task's words
+        rank them, the first WORDED; none when the tests hang."""
+        if self.hung:
+            return []
+        ts = [t for t, _ in self.ran(said, EVERYONE, set())]
+        texts: dict = {}
+        for t in ts:
+            if t.p not in texts:
+                texts[t.p] = t.p.read_text(encoding="utf-8").splitlines()
+        codes = [
+            f"{t.rel} {t.name} {t.name}\n" + "\n".join(texts[t.p][t.first - 1 : t.last])
+            for t in ts
+        ]
+        return [ts[i] for i in by_words(self.issue, codes)[:WORDED]]
+
+    def asked_by_words(self, said: str) -> bool | None:
+        """Each function the task's words rank first, tried once; True once
+        one is fixed, None when you said no to a fix, a hook held it or no
+        model answered, any of which ends it."""
+        ts = self.worded(said)
+        if ts:
+            self.s.say(f"  words  the {len(ts)} functions the failing tests ran that the "
+                       "task's words fit best, the model asked once of each:")  # fmt: skip
+        for t in ts:
+            if self.one(t, once=True):
+                return True
+            if not self.unfixed:
+                return None
+        return False
 
     def sweep(self, t: Target) -> bool:
         """The fixes no model is needed for (the book, code's own, the
@@ -1576,6 +1688,14 @@ class Fix:
             if not n:
                 say("  every test asked for passes")
                 return 0
+            if self.issue and self.rungs and not self.model_only:
+                by = self.asked_by_words(said)
+                if by is None:
+                    return 42
+                if by:
+                    n, said = self.failing()
+                    say(f"  now    {n} test{'' if n == 1 else 's'} fail")
+                    continue
             ts = [t for t in targets(self.s.repo, said) if t.key not in done]
             placed = bool(ts)
             if not ts:
@@ -1609,7 +1729,7 @@ def main(argv: list[str]) -> int:
 
     usage = ("fix --box BOX [--url URL --model NAME] [--layered MODEL --layers DIR "
              "--layered-python PY] [--to REPO] [--python PY] [--runs N] [--weights FILE] "
-             "[--model-only] [TEST ...]"
+             "[--issue FILE] [--model-only] [TEST ...]"
              " | fix --box BOX --code-only [--to REPO] [--python PY] [--weights FILE] [TEST ...]")  # fmt: skip
     opts, tests, model_only, code_only = [], [], False, False
     it = iter(argv)
@@ -1623,13 +1743,16 @@ def main(argv: list[str]) -> int:
         else:
             tests.append(a)
     o = runtime.options(opts, {"--box", "--url", "--model", "--to", "--python", "--runs",
-                               "--layered", "--layers", "--layered-python", "--weights"})  # fmt: skip
+                               "--layered", "--layers", "--layered-python", "--weights",
+                               "--issue"})  # fmt: skip
     served = {"--url", "--model"}
     layered = {"--layered", "--layers", "--layered-python"}
     if o is None or "--box" not in o or "" in o.values():
         return runtime.refuse(usage)
     # a server, a layered model, or both: a ladder, the server first; or,
     # code only, neither
+    if code_only and "--issue" in o:  # its words are for the model to read
+        return runtime.refuse(usage)
     if any(0 < len(want & set(o)) < len(want) for want in (served, layered)) or (
         bool((served | layered | {"--runs"}) & set(o)) if code_only else not (served | layered) & set(o)
     ) or (code_only and model_only):  # fmt: skip
@@ -1651,6 +1774,14 @@ def main(argv: list[str]) -> int:
             return runtime.refuse(f"{o[k]} is not a folder")
     if "--url" in o and not runtime.on_this_machine(o["--url"]):
         return runtime.refuse(f"{o['--url']} is not on this machine; nothing was sent")
+    issue = ""
+    if "--issue" in o:
+        try:
+            issue = Path(o["--issue"]).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            return runtime.refuse(
+                f"{o['--issue']} can't be read ({e.__class__.__name__})"
+            )
     for t in tests:
         p = tools.inside(repo, t)
         if p is None or not p.is_file():
@@ -1701,4 +1832,4 @@ def main(argv: list[str]) -> int:
     s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""),
                   memory=memory, window=window)  # fmt: skip
     most[0] = s.sizes["fix reply"]
-    return Fix(s, rungs[0][2], tests, model_only, rungs).go()
+    return Fix(s, rungs[0][2], tests, model_only, rungs, issue).go()

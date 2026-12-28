@@ -202,6 +202,25 @@ with it. Each is a question for the owner before it is built.
 
 ## `fix`
 
+- **Why SWE-bench Lite came to 0, measured (2026-12-28).** The 40 sympy tasks
+  of the studies, taken apart. These are tasks rat was already mended
+  against, so they say where it fails, not how good it is.
+  - Where: 31 of the 40 real fixes change a function that is there (9 add
+    code outside any, which fix can't write). Of the 31, the right function
+    came first, in the first 3 and in the first 8 for: the trail 9, 9, 10;
+    suspects' order 2, 4, 6 (one failing test ties hundreds of functions);
+    the issue's words over the functions the failing tests ran, 9, 11, 16.
+  - Asked: in the second and third studies fix reached the right function in
+    8 tasks and asked the model of it in 1; code's own tries came first and
+    the 40 minutes ran out.
+  - Whether the 7B can: handed the right function, the failure and the issue,
+    three tries each, it fixed 5 of the 31, all at the first try. One of
+    the 5 is nearly word for word sympy's own fix, which it may have seen;
+    one passes the tests by a check after, not the fix. 31 of 82
+    replies gave the code back as it was.
+  So with words to go by, fix now asks the model first, once, of the eight
+  functions they fit best (`worded`).
+
 - **Python only.** Trails, `edits`, `swaps` and the tests are Python's.
 - **Passing isn't right on weak tests.** With no model, 12 of the 40
   QuixBugs pass; 3 were counted not right. Looked at again (2026-12-09),

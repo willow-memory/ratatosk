@@ -1227,7 +1227,8 @@ FIXED = "```python\ndef double(x):\n    return x + x\n```"
 
 def test_done_with_tests_failing_hands_them_to_fix(repo, server):
     """The model says it's done and the test still fails: fix takes the
-    failing test, asks the model of double's lines alone, and what passes
+    failing test and your task's words, asks the model of double's lines
+    alone, and what passes
     waits on your y."""
     calc(repo)
     wrong = act(
@@ -1247,7 +1248,9 @@ def test_done_with_tests_failing_hands_them_to_fix(repo, server):
     )
     asked = [s["messages"] for s in server.sent if "response_format" not in s]
     assert asked and all(len(m) == 1 for m in asked), "a new chat, not the seat's"
-    assert "make double double" not in asked[0][0]["content"]
+    # the task is part of what fix reads (2026-12-28), the seat's chat is not
+    assert "What is wrong:\nmake double double" in asked[0][0]["content"]
+    assert "Read" not in asked[0][0]["content"]
 
 
 def test_an_edit_that_leaves_the_tests_unable_to_load_is_put_back_for_fix(repo, server):
