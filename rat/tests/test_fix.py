@@ -1743,6 +1743,39 @@ def test_the_greedy_run_the_words_asked_isnt_asked_again(tmp_path, server):
     assert (r / "shop.py").read_text().count("rate = 7") == 1, "nothing changed"
 
 
+def test_an_answer_that_mends_nothing_runs_only_the_tests_that_failed(tmp_path, server):  # fmt: skip
+    """A file at a big project's core is reached by twenty test files: they
+    run for an answer that makes a failing test pass, and for no other."""
+    for name, answer in (
+        ("fails", "def add_tax(amount):\n    return amount"),
+        ("odd", "def add_tax(amount):\n    return amount +"),
+    ):
+        at = tmp_path / name
+        at.mkdir()
+        r, issue = shop(at)
+        # add_tax in a file of its own, which test_other.py reaches alone
+        tax, rest = (r / "shop.py").read_text().split("def total")
+        (r / "tax.py").write_text(tax.rstrip() + "\n")
+        (r / "shop.py").write_text(
+            "from tax import add_tax, subtotal\n\n\ndef total" + rest
+        )
+        log = at / "ran.txt"
+        (r / "test_other.py").write_text(
+            "import tax\n\n\ndef test_other():\n"
+            f"    open({str(log)!r}, 'a').write('ran\\n')\n"
+            "    assert tax.subtotal([1]) == 1\n"
+        )
+        server.replies = [f"```python\n{answer}\n```"]
+        server.reply = (
+            "```python\ndef total(prices):\n    return sum(prices) * 107 / 100\n```"
+        )
+        got = fix(r, server, "y", tests=("--issue", str(issue), "test_shop.py"))
+        assert got.returncode == 0, got.stdout + got.stderr
+        assert "  no run fixed add_tax" in got.stdout
+        assert "  trail  " not in got.stdout, "the words found it"
+        assert not log.exists(), got.stdout
+
+
 def test_your_no_to_what_the_words_found_ends_it(tmp_path, server):
     r, issue = shop(tmp_path)
     server.replies = [TAXED] * 9

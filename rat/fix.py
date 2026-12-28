@@ -107,6 +107,7 @@ import textwrap
 import time
 import tokenize
 import urllib.request
+import warnings
 from collections import Counter
 from pathlib import Path
 
@@ -907,6 +908,8 @@ def written(p: Path, text: str) -> None:
 
 
 class Fix:
+    gate = False  # whether an answer must first help a test that failed
+
     def __init__(
         self,
         s: seat.Seat,
@@ -926,6 +929,7 @@ class Fix:
         ]  # fmt: skip
         self.issue = issue.strip()  # the task's words, when there are any
         self.asked_once: set = set()  # each function `worded` asked the model of
+        self.failed: set[str] = set()  # the tests that fail, while it asks
         self.base: set[str] = set()
         self.bases: dict[
             str, set[str]
@@ -1065,6 +1069,13 @@ class Fix:
         back. It passes when every test passes, or when it compiles, no test
         fails that didn't before, fewer fail, and this task's test is not
         among them: another bug's test in the same file may still fail."""
+        if self.gate and self.failed:
+            self.recalled = False
+            good, words = self.helps(t, code)
+            if not good:
+                return False, words, 0
+        if self.gate:
+            self.base, self.gate = self.based(t), False
         before = t.p.read_text(encoding="utf-8")
         # first, alone, the tests that decide most tries: this task's own
         # (a try that leaves it failing fails), or, with none, every test
@@ -1323,14 +1334,9 @@ class Fix:
             return list(tries)
         return sorted(tries, key=lambda x: x[0].strip() not in self.near)
 
-    def one(self, t: Target, once: bool = False) -> bool:
-        """T, tried: code's own fixes, then the model. ONCE: only a fix you
-        allowed before and code's own near name, then the first rung once."""
-        say = self.s.say
-        say(f"  task   {t.name} in {t.rel}:{t.first}")
-        self.unfixed = False  # set when no try passed, not when you said no
-        # what fails before any try: the same for every function of a file
-        # till a fix is written, so run once a file
+    def based(self, t: Target) -> set[str]:
+        """What fails before any try: the same for every function of a file
+        till a fix is written, so run once a file."""
         if t.rel not in self.bases:
             words = self.judged(t.rel)[1]
             base = failed_ids(words)
@@ -1340,7 +1346,43 @@ class Fix:
             for f in sorted(set(self.tests) - ran_files(words)):
                 base |= failed_ids(self.checks(f)[1])
             self.bases[t.rel] = base
-        self.base = self.bases[t.rel]
+        return self.bases[t.rel]
+
+    def helps(self, t: Target, code: str) -> tuple[bool, str]:
+        """(whether CODE makes a test that failed pass, what those tests
+        say), from the tests that failed alone. A file at a big project's
+        core is reached by twenty test files, and what fails in them before
+        is minutes to learn: not for an answer that mends nothing
+        (2026-12-28: four functions took sympy-22005's 40 minutes)."""
+        after = t.put(code)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # the repository's own odd escapes
+            try:
+                compile(after, t.rel, "exec", dont_inherit=True)
+            except (SyntaxError, ValueError) as e:
+                return False, f"{t.rel} doesn't compile: {e}"
+        before, words = t.p.read_text(encoding="utf-8"), ""
+        try:
+            written(t.p, after)
+            for f in sorted({i.split("::")[0] for i in self.failed}):
+                mine = {i for i in self.failed if i.split("::")[0] == f}
+                ok, words = self.checks(f, sorted(mine))
+                left = failed_ids(words)
+                # an id with no test in it: the file itself couldn't be loaded
+                if ok or (left and all("::" in i for i in left) and mine - left):
+                    return True, words
+        finally:
+            written(t.p, before)
+        return False, words
+
+    def one(self, t: Target, once: bool = False) -> bool:
+        """T, tried: code's own fixes, then the model. ONCE: only a fix you
+        allowed before and code's own near name, then the first rung once."""
+        say = self.s.say
+        say(f"  task   {t.name} in {t.rel}:{t.first}")
+        self.unfixed = False  # set when no try passed, not when you said no
+        # asked once, what fails before is run only for an answer that helps
+        self.base, self.gate = (set(), True) if once else (self.based(t), False)
         # the fixes no model is needed for, unless the sweep tried them here
         code_only = not self.model_only and t.key not in self.swept
         found = self.book(t) if code_only else []
@@ -1538,6 +1580,7 @@ class Fix:
         one is fixed, None when you said no to a fix, a hook held it or no
         model answered, any of which ends it."""
         ts = self.worded(said)
+        self.failed = failed_ids(said)
         if ts:
             self.s.say(f"  words  the {len(ts)} functions the failing tests ran that the "
                        "task's words fit best, the model asked once of each:")  # fmt: skip
