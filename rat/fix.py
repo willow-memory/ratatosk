@@ -197,6 +197,10 @@ CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
 
 
+#: seconds a reply may take
+ANSWER = 900
+
+
 def tokens(text: str, each: int = 3) -> int:
     """About how many tokens TEXT is, at EACH characters a token. In 73 of
     the 7B's own replies on sympy (2026-12-28) a token was 4 characters at
@@ -215,7 +219,7 @@ def post(url: str, model: str, text: str, run: int, most: int = 1024) -> str:
                                  data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})  # fmt: skip
     try:
-        with urllib.request.urlopen(req, timeout=900) as r:
+        with urllib.request.urlopen(req, timeout=ANSWER) as r:
             doc = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError:
         raise
@@ -223,7 +227,7 @@ def post(url: str, model: str, text: str, run: int, most: int = 1024) -> str:
         # a server that was killed (serve starts it again) is waited for, once
         if not seat.came_back(url, seat.BACK):
             raise
-        with urllib.request.urlopen(req, timeout=900) as r:
+        with urllib.request.urlopen(req, timeout=ANSWER) as r:
             doc = json.loads(r.read().decode("utf-8"))
     return doc["choices"][0]["message"]["content"] or ""
 
@@ -1467,6 +1471,12 @@ class Fix:
             for run in range(begin, 1 if once else runs):
                 try:
                     code, ok, words, left = self.tried(t, run, ask)
+                except TimeoutError:
+                    # it is there, and slow: this function's try, not the end
+                    say(
+                        f"  run {run + 1}  no answer in {ANSWER // 60} minutes; no more runs of it here"
+                    )
+                    break
                 except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
                     say(f"  the model didn't answer: {name} ({e.__class__.__name__})")
                     if i == len(rungs) - 1 and not any(ok for _, ok, _ in got):
@@ -1616,6 +1626,15 @@ class Fix:
             self.s.say(f"  words  the {len(ts)} functions the failing tests ran that the "
                        "task's words fit best, the model asked once of each:")  # fmt: skip
         for t in ts:
+            # written out at a laptop's 3 tokens a second, sympify is 15
+            # minutes: long ones wait for the runs that follow the trail
+            long = tokens(t.source(), 4)
+            if long > self.s.sizes["fix reply"]:
+                self.s.say(
+                    f"  later  {t.name} in {t.rel}: about {long:,} tokens to write out"
+                )
+                continue
+            self.unfixed = True
             if self.one(t, once=True):
                 return True
             if not self.unfixed:

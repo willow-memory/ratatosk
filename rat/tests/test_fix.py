@@ -4,6 +4,7 @@ your y. The model is the stand-in server."""
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -1860,3 +1861,43 @@ def test_a_function_the_window_cant_hold_twice_isnt_asked_about(tmp_path, server
     got = fix(r, server, runs=1)
     assert "not asked: double is about" in got.stdout, got.stdout + got.stderr
     assert server.sent == [] and got.returncode == 42
+
+
+def test_a_long_function_waits_for_the_full_runs(tmp_path, server):
+    """sympy-16792: sympify, mostly docstring, was the first asked about, 15
+    minutes to write out, and the task ended there."""
+    r, issue = shop(tmp_path)
+    doc = "    the tax, the flat 7, and the percent of the amount\n" * 100
+    code = (r / "shop.py").read_text()
+    head = "def total(prices):\n"
+    assert code.count(head) == 1
+    (r / "shop.py").write_text(code.replace(head, f'{head}    """\n{doc}    """\n'))
+    server.n_ctx = 8192
+    server.replies = [TAXED]
+    got = fix(r, server, "y", tests=("--issue", str(issue)))
+    assert got.returncode == 0, got.stdout + got.stderr
+    assert "  later  total in shop.py: about " in got.stdout, got.stdout
+    assert "107 / 100" in (r / "shop.py").read_text()
+
+
+def test_a_reply_past_the_time_is_that_function_s_miss_not_the_end(tmp_path, monkeypatch, capsys):  # fmt: skip
+    import fix as fixes
+    import seat
+
+    r, issue = shop(tmp_path)
+    replies = [TimeoutError(), TAXED.replace("add_tax", "total"), TAXED]
+
+    def ask(text, run):
+        got = replies.pop(0) if replies else TAXED
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("n\n" * 5))
+    root = Path(os.environ["WILLOW"])
+    s = seat.Seat(r, tmp_path / "box", root, "here", "slow")
+    f = fixes.Fix(s, 1, ["test_shop.py"], False, [("slow", ask, 1)], issue.read_text())
+    f.go()
+    out = capsys.readouterr().out
+    assert "no answer in 15 minutes" in out, out
+    assert len(replies) < 2, "the next function was asked about"
