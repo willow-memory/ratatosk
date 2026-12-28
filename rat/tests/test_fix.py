@@ -1820,3 +1820,43 @@ def test_a_name_is_looked_for_in_the_files_as_they_are_now(tmp_path, monkeypatch
     assert fixes.defined(tmp_path, "three") is None and len(parsed) == 2
     (tmp_path / "b.py").write_text("def two():\n    pass\n\n\ndef one():\n    pass\n")
     assert fixes.defined(tmp_path, "one") is None, "two places now"
+
+
+def long_double(repo: Path, lines: int) -> None:
+    """calc.py's double, wrong, under a docstring of LINES lines."""
+    doc = "".join(
+        f"    line {n} of what it says about doubling\n" for n in range(lines)
+    )
+    (repo / "calc.py").write_text(
+        f'def double(x):\n    """Twice x.\n{doc}    """\n    return x\n'
+    )
+    (repo / "test_calc.py").write_text(
+        "from calc import double\n\n\ndef test_double():\n    assert double(3) == 6\n"
+    )
+    assert rat("start", "--box", repo.parent / "box", "--key", repo.parent / "key",
+               "--mirror", repo).returncode == 0  # fmt: skip
+
+
+def test_the_reply_has_room_for_the_whole_function(tmp_path, server):
+    """sympy-14317: latex() is 130 lines, and a reply of 1024 tokens stopped
+    inside its docstring, three times."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    long_double(r, 150)
+    server.n_ctx = 8192
+    server.reply = "I can't."
+    got = fix(r, server, runs=1)
+    asked = [m["max_tokens"] for m in server.sent]
+    assert asked and min(asked) > len((r / "calc.py").read_text()) // 3, got.stdout
+    assert max(asked) < 8192
+
+
+def test_a_function_the_window_cant_hold_twice_isnt_asked_about(tmp_path, server):
+    r = tmp_path / "repo"
+    r.mkdir()
+    long_double(r, 700)
+    server.n_ctx = 8192
+    server.reply = "I can't."
+    got = fix(r, server, runs=1)
+    assert "not asked: double is about" in got.stdout, got.stdout + got.stderr
+    assert server.sent == [] and got.returncode == 42

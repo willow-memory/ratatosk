@@ -197,6 +197,13 @@ CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
 
 
+def tokens(text: str, each: int = 3) -> int:
+    """About how many tokens TEXT is, at EACH characters a token. In 73 of
+    the 7B's own replies on sympy (2026-12-28) a token was 4 characters at
+    the median and 2.7 at the least: 3 counts high, 4 doesn't."""
+    return len(text) // each
+
+
 def post(url: str, model: str, text: str, run: int, most: int = 1024) -> str:
     """One new chat: TEXT, and the reply. Run 0 at temperature 0; the rest
     at 0.7, each with its own seed."""
@@ -940,9 +947,10 @@ class Fix:
         # in order when no run of a rung fixes a task; a server at the seat's
         # URL, unless given
         self.rungs = rungs if rungs is not None else [
-            (s.model, lambda text, run: post(s.url, s.model, text, run, s.sizes["fix reply"]),
+            (s.model, lambda text, run: post(s.url, s.model, text, run, self.room),
              runs)  # fmt: skip
         ]  # fmt: skip
+        self.room = s.sizes["fix reply"]  # the tokens the next reply may take
         self.issue = issue.strip()  # the task's words, when there are any
         self.asked_once: set = set()  # each function `worded` asked the model of
         self.failed: set[str] = set()  # the tests that fail, while it asks
@@ -1074,8 +1082,15 @@ class Fix:
         if hint:
             text += hint + "\n\n"
         text += ASK
-        code = code_of(ask(text, run))
+        # the reply is the whole function: cut short, it can't be right
         self.recalled = False
+        whole, left = tokens(t.source(), 4), self.s.window - tokens(text, 4)
+        if whole > left:
+            return "", False, (f"not asked: {t.name} is about {whole:,} tokens to write out, and "
+                               f"the model's window has {max(0, left):,} left"), 0  # fmt: skip
+        self.room = max(self.s.sizes["fix reply"],
+                        min(self.s.window - tokens(text), tokens(t.source()) * 5 // 4 + 200))  # fmt: skip
+        code = code_of(ask(text, run))
         if not re.search(rf"\bdef\s+{re.escape(t.name)}\s*\(", code):
             return code, False, f"it didn't answer with {t.name}", 0
         return (code, *self.tested(t, code))
@@ -1868,12 +1883,9 @@ def main(argv: list[str]) -> int:
         print(f"  card   {named}'s card" + ("" if card else ", which sets nothing yet"))
     memory = card.get("test memory", runtime.memory() // 2 or None)
     runs, rungs = int(o.get("--runs", card.get("fix runs", 3))), []
-    most = [1024]  # a fix's reply, once the window is read
     if "--url" in o:
         url, name = o["--url"], o["--model"]
-        rungs.append(
-            (name, lambda text, run: post(url, name, text, run, most[0]), runs)
-        )
+        rungs.append((name, lambda text, run: post(url, name, text, run, f.room), runs))
     if "--layered" in o:
         model, layers = Path(o["--layered"]).resolve(), Path(o["--layers"]).resolve()
         ask = Layered(o["--layered-python"], root, model, layers)
@@ -1890,5 +1902,5 @@ def main(argv: list[str]) -> int:
               if "--url" in o else card.get("context"))  # fmt: skip
     s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""),
                   memory=memory, window=window)  # fmt: skip
-    most[0] = s.sizes["fix reply"]
-    return Fix(s, rungs[0][2], tests, model_only, rungs, issue).go()
+    f = Fix(s, rungs[0][2], tests, model_only, rungs, issue)
+    return f.go()
