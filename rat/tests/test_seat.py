@@ -1840,6 +1840,48 @@ def test_a_reply_that_did_not_stand_is_not_carried(repo, server):
     assert [json.loads(s)["stood"] for s in kept] == [True, False, True]
 
 
+def test_a_change_you_said_no_to_isnt_told_to_the_next_sitting(repo, server):
+    """2026-12-29: told its change "was not added as requested", the 7B gave
+    the same task up in the next sitting."""
+    server.replies = [READ, EDIT, act("Done", say="It was not raised as requested.")]
+    code(repo, server, "raise the retry limit to 5", "n")
+    server.replies = [READ, EDIT, DONE]
+    n = len(server.sent)
+    got = code(repo, server, "raise the retry limit to 5", "y")
+    assert "not raised" not in server.sent[n]["messages"][1]["content"]
+    assert "result 1 file changed" in got.stdout
+    server.replies = [READ]
+    code(repo, server, "is it raised?")
+    assert "raise the retry limit to 5" in server.sent[-1]["messages"][1]["content"]
+
+
+def test_you_are_still_told_of_a_change_you_said_no_to(repo, server):
+    server.replies = [READ, EDIT, act("Done", say="It was not raised as requested.")]
+    code(repo, server, "raise the retry limit to 5", "n")
+    got = code(repo, server, "what did we do last time?")
+    assert "you said: raise the retry limit to 5" in got.stdout
+
+
+def test_a_done_that_only_says_what_it_will_do_is_sent_back_once(repo, server):
+    will = act("Done", say="I have read net.py. I will now proceed with raising it.")
+    server.replies = [will, READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y").stdout
+    assert "only says what you will do" in told(server, 1)
+    assert "result 1 file changed: src/net.py" in got
+    server.replies = [will, will]
+    n = len(server.sent)
+    got = code(repo, server, "raise the retry limit to 6").stdout
+    assert len(server.sent) - n == 2 and "  answer I have read net.py." in got
+
+
+@pytest.mark.parametrize("say", ["RETRY_LIMIT is 3.", "It will change when you edit net.py.",
+                                 "I'll be glad to help. What would you like to do?"])  # fmt: skip
+def test_an_answer_that_promises_no_change_is_an_answer(repo, server, say):
+    server.replies = [act("Done", say=say)]
+    code(repo, server, "what is the retry limit?")
+    assert len(server.sent) == 1
+
+
 def test_forget_drops_the_last_sitting(repo, server):
     server.replies = [act("Done", say="RETRY_LIMIT is 3.")]
     code(repo, server, "what is the retry limit?")

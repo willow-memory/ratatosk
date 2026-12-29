@@ -1497,9 +1497,10 @@ class Seat:
     def earlier(self) -> str:
         """The sitting so far, the last THREAD turns, as the model is told it."""
         out = ""
-        if self.last_turns:
+        before = [t for t in self.last_turns if not undone(t)]
+        if before:
             last = "\n".join(f"- They said: {t.get('said', '')}\n  You: {came_of_kept(t)}"
-                             for t in self.last_turns[-LAST:])  # fmt: skip
+                             for t in before[-LAST:])  # fmt: skip
             out += (f"You have spoken with them before, in this repository, last on "
                     f"{self.last_at}. That time ended with:\n{last}\n\n")  # fmt: skip
         if self.thread:
@@ -1602,6 +1603,15 @@ class Seat:
                         self.say("  (done, with nothing changed: sent back)")
                         continue
                     return self.handed("it said Done, and nothing was changed")
+                if (not self.tried and PROMISE.search(self.reply)
+                        and not any(r == "(only said it would)" for _, r, _ in steps)):  # fmt: skip
+                    seen = tools.problem(
+                        "Nothing was changed: that reply only says what you will do.",
+                        "Do it now, with Edit or Write, and Done after; if no change was "
+                        "asked for, Done with the answer.")  # fmt: skip
+                    steps.append((reply, "(only said it would)", seen))
+                    self.say("  (it only said what it will do: sent back)")
+                    continue
                 if not self.tried:  # no change was so much as asked: a reply, no result
                     return self.replied(self.reply)
                 self.say(f"  done   {act['say']}")
@@ -1846,6 +1856,25 @@ def stood(turn: dict) -> bool:
     reply = str(turn.get("reply", ""))
     return (turn.get("by", "model") == "model" and turn.get("code") == 0
             and bool(reply.strip()) and not NO_ANSWER.search(reply))  # fmt: skip
+
+
+#: a reply that only says what it will do to the code
+PROMISE = re.compile(
+    r"\b(?:i will|i'll|i am going to|i'm going to|let me|let's)\s+(?:now\s+)?(?:proceed\b"
+    r"|(?:add|change|update|edit|fix|create|write|implement|modify|remove|rename|refactor|replace)\b)",
+    re.I,
+)
+
+
+def undone(turn: dict) -> bool:
+    """Whether a kept turn asked for a change and made none (you said no to
+    it, or it was turned away), or only said it would: the person is told of
+    it when they ask, the next model isn't (2026-12-29: told "the smallest
+    function was not added as requested", a 7B given the task again gave the
+    change up at its first reply)."""
+    asked = any(a and a[0] in ("Edit", "Write") for a in turn.get("acts", []))
+    said = PROMISE.search(str(turn.get("reply", "")))
+    return not turn.get("changed") and (asked or bool(said))
 
 
 def came_of_kept(turn: dict) -> str:
