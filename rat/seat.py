@@ -1611,6 +1611,8 @@ class Seat:
                         "asked for, Done with the answer.")  # fmt: skip
                     steps.append((reply, "(only said it would)", seen))
                     self.say("  (it only said what it will do: sent back)")
+                    # told alone, the 7B said the same again (2026-12-29)
+                    only = tuple(x for x in TOOLS if x != "Done")
                     continue
                 if not self.tried:  # no change was so much as asked: a reply, no result
                     return self.replied(self.reply)

@@ -209,13 +209,22 @@ with it. Each is a question for the owner before it is built.
   - The hooks line ("not sealed by you: hook-guard, ...") is the first thing
     a new user reads after `read`, and reads like an error. It now says the
     checks are on, and that sealing them is yours to do if you like.
-  - Open, seen in the first sittings kept so (2026-12-29, the 7B coder, once):
-    a task whose only edit was said no to was carried to the next sitting as
-    "The smallest function was not added as requested." Given the same task
-    again there, the model's first reply was Done, saying "I will now proceed
-    with adding this function", and the turn ended as an answer in words. Two
-    things to try: a turn that asked for a change and made none isn't
-    carried, and a Done that only says what it will do is sent back once.
+  - Seen in the first sittings kept so (2026-12-29, the 7B coder): a task
+    whose only edit was said no to was carried to the next sitting as "The
+    smallest function was not added as requested." Given the same task again
+    there, the model gave it up at its first reply. A turn that asked for a
+    change and made none is no longer carried (`undone`; you are still told
+    of it when you ask). Three tasks said no to, then asked again in a new
+    sitting: 1 of 3 made before, 3 of 3 after. In the empty-list
+    task the model had been told its own false "The largest function now returns None".
+  - A Done that only says what it will do ("I will now proceed with ...") is
+    sent back once, the next reply not Done. It came in none of those
+    three. On the sitting it was first seen in, told alone the 7B said the
+    same again; kept from Done it tried a Write, was blocked for not having
+    read the file, read it, and was Done with nothing made. So it doesn't
+    rescue the 7B, but the turn ends as "nothing in the repository
+    changed", not as an answer. Not caught: a first reply that says a change
+    was made when none was asked for.
 
 ## `fix`
 

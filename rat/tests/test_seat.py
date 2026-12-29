@@ -1867,6 +1867,12 @@ def test_a_done_that_only_says_what_it_will_do_is_sent_back_once(repo, server):
     server.replies = [will, READ, EDIT, DONE]
     got = code(repo, server, "raise the retry limit to 5", "y").stdout
     assert "only says what you will do" in told(server, 1)
+
+    def may(n):
+        return {a["properties"]["tool"]["enum"][0] for a in
+                server.sent[n]["response_format"]["json_schema"]["schema"]["anyOf"]}  # fmt: skip
+
+    assert "Done" in may(0) and "Done" not in may(1) and "Done" in may(2)
     assert "result 1 file changed: src/net.py" in got
     server.replies = [will, will]
     n = len(server.sent)
