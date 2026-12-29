@@ -246,6 +246,24 @@ with it. Each is a question for the owner before it is built.
     replies gave the code back as it was.
   So with words to go by, fix now asks the model first, once, of the eight
   functions they fit best (`worded`).
+- **Whether a bigger model can (2026-12-29).** 49 sympy tasks (the 31 above,
+  18 rat hadn't seen), the model handed the right function, the failure and
+  the issue, three tries each (the first greedy), on two T4s; each reply put
+  in place and held to the task's own tests.
+
+  | model | first try | any of three | of the 31 | of the 18 |
+  |---|---|---|---|---|
+  | qwen2.5-coder 7B | 4 | 4 | 3 | 1 |
+  | qwen2.5-coder 14B | 7 | 11 | 7 | 4 |
+  | qwen3-coder 30B (a3b) | 8 | 9 | 8 | 1 |
+  | qwen2.5-coder 32B | 7 | 11 | 7 | 4 |
+
+  The 14B fixed all 4 the 7B did and 7 more; the 32B no more than the 14B.
+  34 of the 49 were fixed by none. Passing the tests is all that is
+  counted: some may be sympy's fix remembered, and this is with the right
+  function given, which fix finds in about half. The 7B had 5 of the 31 on
+  a CPU before and 3 here, so a task or two either way is noise. Not
+  measured: the 14B on a laptop (its speed, its memory), nor inside rat.
 - **Asking by the words first, measured (2026-12-28).** The same 7B, 40
   minutes a task, every fix allowed.
   - 20 sympy tasks rat hadn't seen. Two were used to mend fix on the way and
