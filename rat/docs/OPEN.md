@@ -176,8 +176,8 @@ with it. Each is a question for the owner before it is built.
     is now dropped (`typed_ahead`, termios; not on Windows).
   - "done   The task is done." came after the only edit was said no to,
     the model's own word. Code's `result` line now follows it: what the
-    task changed, or that nothing did. It doesn't yet say whether the
-    tests pass.
+    task changed, or that nothing did, and since 2026-12-29 a `tests` line
+    ends it: all pass, how many still fail, or that there are none.
   - "add a function smallest(items)...": twice the model renamed `largest`
     to `smallest`, body and docstring unchanged. Said no, it was Done at
     once, though it is told "Done, or another way".
@@ -196,8 +196,10 @@ with it. Each is a question for the owner before it is built.
     after the mends, since a near miss is a mend's to keep. An `edit` then
     ended with no diff and no `allow?`, and nothing said why; an action
     turned away before you are asked is now said to you (`not`), not to the
-    model alone. Which refusal it was isn't known: a sitting keeps no record
-    of what the model was told. The model's Done said the function "now correctly
+    model alone. Which refusal it was isn't known: a sitting kept no record
+    of what the model was told. Since 2026-12-29 it does, `code`'s and
+    `fix`'s, in `told/` beside the box: each ask as it was sent, after
+    privacy, and the reply; the newest 20 sittings. The model's Done said the function "now correctly
     returns an empty dictionary for an empty list"; it returned one for
     every list. Handed to fix, 3 of 3 runs passed by taking out
     `return {}` and the docstring with it (the tests don't see a
@@ -205,7 +207,15 @@ with it. Each is a question for the owner before it is built.
     test asked for passes": no test was added, and the only change left
     was the lost docstring.
   - The hooks line ("not sealed by you: hook-guard, ...") is the first thing
-    a new user reads after `read`, and reads like an error.
+    a new user reads after `read`, and reads like an error. It now says the
+    checks are on, and that sealing them is yours to do if you like.
+  - Open, seen in the first sittings kept so (2026-12-29, the 7B coder, once):
+    a task whose only edit was said no to was carried to the next sitting as
+    "The smallest function was not added as requested." Given the same task
+    again there, the model's first reply was Done, saying "I will now proceed
+    with adding this function", and the turn ended as an answer in words. Two
+    things to try: a turn that asked for a change and made none isn't
+    carried, and a Done that only says what it will do is sent back once.
 
 ## `fix`
 

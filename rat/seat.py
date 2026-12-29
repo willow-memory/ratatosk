@@ -138,6 +138,9 @@ THREAD = 6
 #: box (BOX.rat), never in the repository; the next sitting is told the last
 #: one, and the paths the model took are there to count
 SITTINGS = "sittings.jsonl"
+#: beside the box, a file a sitting: what the model was sent and what it
+#: replied, word for word, the newest TOLD_KEPT of them
+TOLD, TOLD_KEPT = "told", 20
 #: how many of the last sitting's turns a new sitting is told
 LAST = 3
 #: the sitting's own commands, typed at `>`, no model asked
@@ -437,6 +440,8 @@ class Seat:
     """One sitting: the repository, its box, the pinned Willow, the model,
     and where the person's answers come from (`answer`, input by default)."""
 
+    told_at: Path | None = None  # the file of what the model was told, once asked
+
     def __init__(self, repo, box, root, url, model, steps=25, answer=input, say=print,
                  python="", plan=False, mends=True, hands=True, small=SMALL, runs=RUNS,
                  memory=None, window=None, stuck=4, flips=FLIPS):  # fmt: skip
@@ -455,6 +460,7 @@ class Seat:
         ] = []  # each earlier turn: the line, what came of it
         self.reply = ""  # this turn's reply in words
         self.session = uuid.uuid4().hex
+        self.told_n, self.told_last = 0, []  # its asks, and the last one's messages
         self.python = python  # the Python the repository's tests run under
         # a plan written and allowed before any change: (url, model) of the
         # model that writes it, which may be another than the one that edits
@@ -611,6 +617,39 @@ class Seat:
                     f.write(json.dumps(turn, ensure_ascii=False) + "\n")
         except OSError as e:  # the turn stands; only its record is lost
             self.say(f"  not    kept: {SITTINGS} ({e.__class__.__name__})")
+
+    def told(self, model: str, chat: list[dict], reply: str) -> None:
+        """One ask of a model, added to this sitting's file of them: what it
+        was sent (after privacy, as it was sent), then its reply. The
+        messages the last ask began with too are counted, not repeated."""
+        same = 0
+        for a, b in zip(self.told_last, chat):
+            if a != b:
+                break
+            same += 1
+        self.told_n += 1
+        out = [f"═══ {self.told_n} · {time.strftime('%H:%M:%S')} · {model} ═══"]
+        if same:
+            out.append(f"── the first {same} of its {len(chat)} messages: as in {self.told_n - 1}")  # fmt: skip
+        out += [f"── told ({m['role']})\n{m['content']}" for m in chat[same:]]
+        out.append(f"── replied\n{reply}")
+        try:
+            if self.told_at is None:
+                d = self.rt.beside(self.box) / TOLD
+                d.mkdir(exist_ok=True)
+                self.told_at = d / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{self.session[:6]}.txt"  # fmt: skip
+                for old in sorted(d.glob("????-??-??-??????-??????.txt"))[: -TOLD_KEPT + 1]:  # fmt: skip
+                    old.unlink(missing_ok=True)
+            with self.told_at.open("a", encoding="utf-8", errors="replace") as f:
+                f.write("\n".join(out) + "\n\n")
+            self.told_last = [dict(m) for m in chat]
+        except OSError as e:  # the ask stands; only its record is lost
+            self.say(f"  not    kept: what the model was told ({e.__class__.__name__})")
+
+    def told_where(self) -> None:
+        """Where the record of this sitting's asks is, when there were any."""
+        if self.told_at is not None and self.told_at.is_file():
+            self.say(f"what the model was told, and replied: {self.told_at}")
 
     def card_row(self) -> str:
         whose = getattr(self, "whose", "").strip(" ()").replace("'s card", "")
@@ -917,8 +956,11 @@ class Seat:
         loose = [h for h in ALL_HOOKS
                  if str((self.root / hook_file(h)).resolve()) not in self.pins]  # fmt: skip
         if loose:
-            self.say(f"  hooks  not sealed by you: {', '.join(loose)}; `{runtime.ME} "
-                     f"pin-hooks --box {self.box}` proposes them for your seal")  # fmt: skip
+            n, sealed = len(ALL_HOOKS), len(ALL_HOOKS) - len(loose)
+            self.say(f"  hooks  {n} checks watch what the model does, and all are on"
+                     + (f" ({sealed} sealed by you)" if sealed else "")
+                     + f". To seal them yourself, if you like: `{runtime.ME} "
+                     f"pin-hooks --box {self.box}`")  # fmt: skip
         return self.pins
 
     def unpinned(self, name: str) -> str | None:
@@ -1381,12 +1423,17 @@ class Seat:
                     )
                     reply = post(self.url, self.model, chat, fmt, self.sizes["reply"])
                 self.fmt = i
+                self.told(self.model, chat, reply)
                 return reply
             except urllib.error.HTTPError as e:
                 said = e.read().decode("utf-8", "replace")
                 last = e
                 if "response_format" not in said:
+                    self.told(self.model, chat, f"(no reply: {e.code}) {said[:500]}")
                     raise
+            except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                self.told(self.model, chat, f"(no reply: {e.__class__.__name__})")
+                raise
         raise last
 
     def planned(self, task: str) -> str:
@@ -1401,9 +1448,12 @@ class Seat:
         )
         found = ("Places the task's words name in the code:\n" + "\n".join(lines)
                  if lines else "The task's words name no function or constant of the code.")  # fmt: skip
-        reply = post(*self.plan, [
+        chat = [
             {"role": "system", "content": PLAN},
-            {"role": "user", "content": f"{task}\n\n{found}\n\n{self.first}"}], None)  # fmt: skip
+            {"role": "user", "content": f"{task}\n\n{found}\n\n{self.first}"},
+        ]
+        reply = post(*self.plan, chat, None)
+        self.told(self.plan[1], chat, reply)
         the_plan = self.shown(reply.strip())[:2000]
         if not the_plan:
             self.say("  the model wrote no plan; nothing was changed")
@@ -1629,6 +1679,8 @@ class Seat:
             self.say(f"  result {self.result()}")  # a stop says what changed too
         tests = self.tests_for()
         if not (self.hands and tests):
+            self.say(f"  tests  not run at the end: --{'hand' if self.mends else 'mend'} no" if tests else
+                     "  tests  none here, so only your own reading says it's right")  # fmt: skip
             return 0 if quiet else 42
         import fix  # fix imports this module
 
@@ -1636,7 +1688,9 @@ class Seat:
         n, words = f.failing()
         if unloaded(words):
             f, n, words = self.put_back(fix, tests, f, n, words)
+        over = ", ".join(tests) if len(tests) <= 3 else f"{len(tests)} test files"
         if not n:
+            self.say(f"  tests  all pass ({over})")
             return 0
         where = {s.split()[1].split("::")[0] for s in words.splitlines()
                  if s.startswith(("FAILED ", "ERROR ")) and len(s.split()) > 1}  # fmt: skip
@@ -1652,6 +1706,9 @@ class Seat:
         self.say(f"  hand   {n} test{'' if n == 1 else 's'} still fail; fix takes them, "
                  "the model asked of the lines they land in")  # fmt: skip
         code = f.go()
+        n = f.left
+        self.say(f"  tests  {n} still fail{'s' if n == 1 else ''} ({over})" if n else
+                 f"  tests  all pass ({over})")  # fmt: skip
         self.rt.keep_mirror(self.box, self.repo)
         self.seen_reads = {}
         return code
@@ -1746,10 +1803,12 @@ class Seat:
                 self.say("\n  stopped: Ctrl-C")
                 self.say(f"  result {self.result()}")
                 self.kept_turn(line, 130)
+                self.told_where()
                 return 130
         if self.withheld:
             self.say("withheld from the model by privacy: "
                      + ", ".join(f"{n} {k}" for k, n in sorted(self.withheld.items())))  # fmt: skip
+        self.told_where()
         return code
 
 

@@ -206,6 +206,12 @@ can sit here:
   `python kernel.py seal --box BOX SUBJECT` is yours. A hook changed since
   you sealed it never runs; one you haven't sealed still runs, and rat says
   so once a sitting. Nothing in rat seals.
+- **What the model was told** is kept: each thing `code` and `fix` sent a
+  model, after privacy, and what it replied, word for word, a file a
+  sitting in `told/` beside the box (`BOX.rat/told/`), the newest 20. The
+  sitting's last line says which file.
+- **The last word on a task is code's:** what changed, then whether the
+  tests pass, how many still fail, or that there are none.
 - **Code compiles and tests, not the model.** After each edit you allow,
   Willow's hook-checks compiles the file and runs the tests that reach it
   (`--python PY` names the Python your tests need; rat's own by default),

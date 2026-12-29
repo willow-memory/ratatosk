@@ -158,6 +158,11 @@ class Cli:
             self.mending = False
             self.step("Stopped", "")
             self.under(rest.lstrip(": "), "33")
+        elif label == "tests" and not rest.startswith(("all pass", "none", "not run")) and "still fail" not in rest:  # fmt: skip
+            self.under(s.strip())  # the look's: the tests before any change
+        elif label == "tests":  # the task's last word
+            self.mending = False
+            self.under("tests " + rest, "32" if rest.startswith("all") else "33")
         elif label in ("left", "hand"):
             self.under(rest, "33")
         elif label in ("not", "blocked"):

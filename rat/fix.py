@@ -980,6 +980,8 @@ class Fix:
             (s.model, lambda text, run: post(s.url, s.model, text, run, self.room),
              runs)  # fmt: skip
         ]  # fmt: skip
+        self.rungs = [(name, self.kept(name, ask), k) for name, ask, k in self.rungs]
+        self.left = 0  # how many tests failed when they were last all run
         self.room = s.sizes["fix reply"]  # the tokens the next reply may take
         self.issue = issue.strip()  # the task's words, when there are any
         self.asked_once: set = set()  # each function `worded` asked the model of
@@ -1061,7 +1063,23 @@ class Fix:
         elif not self.hung:
             self.limit = min(CEILING, max(FLOOR, math.ceil(TIMES * slowest)))
         self.asked = failed_ids("\n".join(said))
+        self.left = n
         return n, "\n".join(said)
+
+    def kept(self, name: str, ask):
+        """ASK, with what it was sent and what came back kept beside the box."""
+
+        def asked(text: str, run: int) -> str:
+            chat = [{"role": "user", "content": text}]
+            try:
+                reply = ask(text, run)
+            except Exception as e:
+                self.s.told(name, chat, f"(no reply: {e.__class__.__name__})")
+                raise
+            self.s.told(name, chat, reply)
+            return reply
+
+        return asked
 
     def stuck(self, rel: str) -> str:
         """Where the tests in REL are stuck, as a failure in hook-checks'
@@ -1964,4 +1982,6 @@ def main(argv: list[str]) -> int:
     s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""),
                   memory=memory, window=window)  # fmt: skip
     f = Fix(s, rungs[0][2], tests, model_only, rungs, issue)
-    return f.go()
+    code = f.go()
+    s.told_where()
+    return code

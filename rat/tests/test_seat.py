@@ -95,6 +95,64 @@ def test_a_task_read_edited_on_your_yes_and_done(repo, server):
     assert "Edited src/net.py" in told(server, 2)
 
 
+def test_a_task_ends_with_whether_the_tests_pass(repo, server):
+    """2026-12-19: 'done' and a result, and no word on the tests."""
+    (repo / "tests").mkdir(exist_ok=True)
+    (repo / "tests" / "test_one.py").write_text("def test_one():\n    assert True\n")
+    server.replies = [READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "y", hand=True).stdout
+    assert re.search(r"  result 1 file changed: src/net.py\n  tests  all pass \(.+\)\n", got), got  # fmt: skip
+    (repo / "tests" / "test_never.py").write_text("def test_never():\n    assert 1 == 2\n")  # fmt: skip
+    server.replies = [READ, act("Edit", path="src/net.py", old="RETRY_LIMIT = 5", new="RETRY_LIMIT = 6"), DONE]  # fmt: skip
+    got = code(repo, server, "raise the retry limit to 6", "y", hand=True).stdout
+    assert re.search(r"  tests  1 still fails \(.+\)\n", got), got
+    assert "tests  all pass" not in got
+
+
+def test_with_no_tests_it_says_so(tmp_path, server):
+    r = tmp_path / "bare"
+    r.mkdir()
+    (r / "a.py").write_text("LIMIT = 3\n")
+    assert rat("start", "--box", tmp_path / "box", "--key", tmp_path / "key",
+               "--mirror", r).returncode == 0  # fmt: skip
+    server.replies = [act("Read", path="a.py"),
+                      act("Edit", path="a.py", old="LIMIT = 3", new="LIMIT = 4"), DONE]  # fmt: skip
+    got = code(r, server, "raise the limit to 4", "y").stdout
+    assert "  tests  none here, so only your own reading says it's right" in got, got
+
+
+def test_what_the_model_was_told_and_replied_is_kept(repo, server):
+    """2026-12-19: an edit was turned away and which refusal it was isn't
+    known, since a sitting kept no record of what the model was told."""
+    server.replies = [READ, EDIT, DONE]
+    got = code(repo, server, "raise the retry limit to 5", "n")
+    d = repo.parent / "box.rat" / "told"
+    (f,) = d.iterdir()
+    text = f.read_text(encoding="utf-8")
+    assert f"what the model was told, and replied: {f}" in got.stdout
+    assert [s.split(" · ")[0] for s in text.splitlines() if s.startswith("═══")] == [
+        "═══ 1", "═══ 2", "═══ 3"]  # fmt: skip
+    for req in server.sent:
+        for m in req["messages"]:
+            assert text.count(m["content"]) >= 1, m
+    assert text.count(server.sent[0]["messages"][0]["content"]) == 1, "said once"
+    assert f"── replied\n{READ}" in text and "said no to this edit" in text
+    server.replies = [act("Done", say="It is 3.")]
+    for i in range(25):
+        (d / f"2026-01-01-0000{i:02d}-abcdef.txt").write_text("old")
+    (d / "mine.txt").write_text("a note of the person's")
+    code(repo, server, "what is the retry limit?")
+    assert f.is_file() and (d / "mine.txt").is_file()
+    assert len(list(d.glob("*-*.txt"))) == 20, "the newest are kept"
+
+
+def test_an_ask_the_server_fails_is_kept_too(repo, server):
+    server.fail = {"gemma3:4b": 500}
+    code(repo, server, "raise the retry limit to 5")
+    (f,) = (repo.parent / "box.rat" / "told").iterdir()
+    assert "── replied\n(no reply: 500)" in f.read_text(encoding="utf-8")
+
+
 def test_no_is_no_and_the_model_is_told(repo, server):
     server.replies = [READ, EDIT, DONE]
     got = code(repo, server, "raise the retry limit to 5", "n")
@@ -703,7 +761,10 @@ def test_hooks_are_proposed_for_your_seal_and_said_till_you_seal_them(repo, serv
     assert again.returncode == 0 and again.stdout.count(" waiting") == 6, again.stdout
     server.replies = [READ, DONE]
     out = code(repo, server, "look at net.py").stdout
-    assert out.count("not sealed by you: hook-guard, hook-leaks") == 1, out
+    assert (
+        out.count("  hooks  6 checks watch what the model does, and all are on") == 1
+    ), out
+    assert "not sealed" not in out, "it read like an error (2026-12-19)"
     for subj in subjects:  # the person's step, with their key: never rat's
         assert subprocess.run([sys.executable, str(seat_root() / "kernel.py"), "seal", "--box",
                                box, subj], capture_output=True).returncode == 0  # fmt: skip

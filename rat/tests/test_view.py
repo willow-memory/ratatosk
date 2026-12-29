@@ -45,6 +45,14 @@ def test_each_line_is_a_step_with_what_came_of_it_under():
         assert want in out, (want, out)
 
 
+def test_a_task_ends_with_the_tests_under_its_result():
+    out = drawn("  result 1 file changed: a.py", "  tests  all pass (test_a.py)")
+    assert out[-1] == "  ⎿  tests all pass (test_a.py)"
+    assert drawn("  tests  a.py compiles; 1 test file reaches it (t.py): 1 passed.")[
+        -1
+    ].startswith("  ⎿  tests  a.py compiles")
+
+
 def test_a_mends_tries_are_drawn_small_under_it_till_the_model_steps_again():
     out = drawn(
         "  mend   code's own fixes first, on by_category in src/tally.py",
