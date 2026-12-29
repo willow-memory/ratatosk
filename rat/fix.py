@@ -960,6 +960,7 @@ def written(p: Path, text: str) -> None:
 
 
 class Fix:
+    asked: frozenset | set = frozenset()
     gate = False  # whether an answer must first help a test that failed
 
     def __init__(
@@ -984,6 +985,7 @@ class Fix:
         self.asked_once: set = set()  # each function `worded` asked the model of
         self.failed: set[str] = set()  # the tests that fail, while it asks
         self.base: set[str] = set()
+        self.asked: set[str] = set()  # of the tests asked for, those that fail
         self.bases: dict[
             str, set[str]
         ] = {}  # what fails before, by file, till a fix is written
@@ -1058,6 +1060,7 @@ class Fix:
             self.hung, self.limit = True, HUNG_LIMIT
         elif not self.hung:
             self.limit = min(CEILING, max(FLOOR, math.ceil(TIMES * slowest)))
+        self.asked = failed_ids("\n".join(said))
         return n, "\n".join(said)
 
     def stuck(self, rel: str) -> str:
@@ -1128,7 +1131,11 @@ class Fix:
         """CODE in the function's place, compiled and tested; the file put
         back. It passes when every test passes, or when it compiles, no test
         fails that didn't before, fewer fail, and this task's test is not
-        among them: another bug's test in the same file may still fail."""
+        among them: another bug's test in the same file may still fail. With
+        no test of its own (a suspect), one of the tests asked for must pass:
+        others that reach the file may fail for reasons nobody asked about
+        (2026-12-28: an `if` to `if not` in sympy's parser quieted three such
+        tests and was kept in 3 tasks of 18, the asked ones failing still)."""
         if self.gate and self.failed:
             self.recalled = False
             good, words = self.helps(t, code)
@@ -1160,18 +1167,24 @@ class Fix:
                 if not good:
                     ok, words = False, f"{words}\n{w}"
                     after |= failed_ids(w)
-            if not ok and not mine and after and after < self.base:
+            asked = self.asked & self.base
+            idle = not mine and bool(asked) and asked <= after
+            if not ok and not mine and not idle and after and after < self.base:
                 # some passed that failed before: only the whole file says
                 # whether it fixed them without breaking another
                 ok, words = self.judged(t.rel)
-                after = failed_ids(words)
+                # and what fails in a file of FIRST that run doesn't reach
+                ran = ran_files(words)
+                unseen = {i for i in after if i.split("::")[0] not in ran}
+                ok, after = ok and not unseen, failed_ids(words) | unseen
         finally:
             written(t.p, before)
         if ok or "doesn't compile" in words:
             got = ok, words, 0
         else:
             still = [i for i in after if t.test and own(i, t.test)]
-            got = bool(after) and after < self.base and not still, words, len(after)
+            good = bool(after) and after < self.base and not still and not idle
+            got = good, words, len(after)
         if not got[0] and not self.hung and len(self.tried_before) < TRIED_BEFORE:
             self.tried_before[key] = (
                 got  # tests that hang may not fail the same way twice
@@ -1195,7 +1208,8 @@ class Fix:
                     )
             self.around[t.rel] = h.hexdigest()
         return hashlib.sha256("\0".join(
-            [t.rel, t.put(code), self.around[t.rel], *first, "|", *sorted(self.base), "|", t.test]
+            [t.rel, t.put(code), self.around[t.rel], *first, "|", *sorted(self.base), "|",
+             *sorted(self.asked), "|", t.test]
         ).encode()).hexdigest()  # fmt: skip
 
     def trimmed(self, t: Target, code: str, left: int) -> str:

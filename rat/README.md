@@ -305,8 +305,9 @@ the function, fixed. The rest is code:
   is run once a file, till a fix is written.
 - **Fewest left failing.** A fix passes when no test fails that didn't
   before, fewer fail, and its own test passes, so another bug's test in the
-  same file can still fail. Of the fixes that pass at a step, the one that
-  leaves fewest failing is shown, not the first.
+  same file can still fail. For a suspect, one of the tests you asked for must
+  pass: an edit that only quiets others isn't a fix. Of the fixes that pass at
+  a step, the one that leaves fewest failing is shown, not the first.
 - **Code fixes what it can by itself.** When the missing key, name or
   attribute has exactly one near it, code puts that one in its place and runs
   the tests. If they pass, that is the fix shown to you, and no model is asked.

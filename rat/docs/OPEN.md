@@ -233,11 +233,12 @@ with it. Each is a question for the owner before it is built.
   - QuixBugs' 40, with words and without: 36 and 35 fixed (powerset gained,
     none lost), 62 and 97 model calls, 71 and 99 minutes. The run without
     is of an earlier commit that day.
-  - **An edit no model made is kept when it only quiets another failure.** In
-    3 of the 18 the same one was: `if` to `if not` in sympy_parser's
-    visit_BinOp. This Python breaks tests in those files that the bug
-    doesn't; the edit let some pass that weren't the one worked on. A person
-    is shown it and may say no; the runs said yes. Not mended.
+  - In 3 of the 18 an edit no model made was kept that fixed nothing asked
+    about: `if` to `if not` in sympy_parser's visit_BinOp. This Python breaks
+    that parser's own tests, the edit let them pass, and fewer failing was
+    enough. Now one of the tests asked for must begin to pass, and the edit
+    is refused in all 3. When no tests are named, all that fail are asked
+    for, and an edit that quiets any of them can still be kept.
 
 - **Python only.** Trails, `edits`, `swaps` and the tests are Python's.
 - **Passing isn't right on weak tests.** With no model, 12 of the 40

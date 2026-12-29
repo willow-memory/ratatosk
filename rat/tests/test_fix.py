@@ -1935,3 +1935,39 @@ def test_a_fence_inside_a_docstring_doesnt_end_the_reply():
         fixes.code_of("```python\ndef total(n): return n```")
         == "def total(n): return n"
     )
+
+
+def test_an_edit_that_only_quiets_a_test_nobody_asked_about_isnt_kept(tmp_path, server):
+    """sympy-13971: the asked tests failed in the parser; a flipped `if` there
+    made the parser's own tests pass, broken by a newer Python, and was kept
+    with the asked ones failing as before."""
+    r = tmp_path / "repo"
+    r.mkdir()
+    (r / "parser.py").write_text(
+        "def visit(node):\n    if node:\n        return 'skipped'\n    return 'read'\n"
+    )
+    (r / "latex.py").write_text(
+        "from parser import visit\n\n\nclass Printer:\n    def __init__(self):\n"
+        "        self.out = []\n\n    def go(self, node):\n"
+        "        self.out.append(visit(node))\n        return self\n"
+    )
+    (r / "test_parser.py").write_text(
+        "from parser import visit\n\n\ndef test_visit():\n    assert visit(1) == 'read'\n"
+    )
+    (r / "test_latex.py").write_text(
+        "from latex import Printer\n\n\ndef test_latex():\n    p = Printer().go(1)\n"
+        "    assert p.out == ['a frac']\n"
+    )
+    before = (r / "parser.py").read_text()
+    got = rat(
+        "start", "--box", tmp_path / "box", "--key", tmp_path / "key", "--mirror", r
+    )
+    assert got.returncode == 0
+    got = subprocess.run(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--code-only", "--to", r, "test_latex.py"],
+        input="y\n" * 6, capture_output=True, text=True, cwd=ROOT, check=False,
+    )  # fmt: skip
+    assert "visit in parser.py" in got.stdout, got.stdout  # it did try there
+    assert "kept   fix row" not in got.stdout, got.stdout
+    assert (r / "parser.py").read_text() == before
