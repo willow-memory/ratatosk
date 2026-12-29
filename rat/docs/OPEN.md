@@ -220,6 +220,24 @@ with it. Each is a question for the owner before it is built.
     replies gave the code back as it was.
   So with words to go by, fix now asks the model first, once, of the eight
   functions they fit best (`worded`).
+- **Asking by the words first, measured (2026-12-28).** The same 7B, 40
+  minutes a task, every fix allowed.
+  - 20 sympy tasks rat hadn't seen. Two were used to mend fix on the way and
+    aren't counted (neither was fixed). Of the other 18 it fixed 1, with
+    sympy's own change, at the first ask.
+  - Where: the model was asked of a function the real fix changes in 9 of
+    the 18. In 7 the words put it in the first eight; in 2 more they did, but
+    it was too long for the first ask and the time ran out before its turn;
+    in 2 the full pass came to it. So of 9 asked, 1 fixed: the model is the
+    limit now, more than the aim. A bigger one hasn't been tried.
+  - QuixBugs' 40, with words and without: 36 and 35 fixed (powerset gained,
+    none lost), 62 and 97 model calls, 71 and 99 minutes. The run without
+    is of an earlier commit that day.
+  - **An edit no model made is kept when it only quiets another failure.** In
+    3 of the 18 the same one was: `if` to `if not` in sympy_parser's
+    visit_BinOp. This Python breaks tests in those files that the bug
+    doesn't; the edit let some pass that weren't the one worked on. A person
+    is shown it and may say no; the runs said yes. Not mended.
 
 - **Python only.** Trails, `edits`, `swaps` and the tests are Python's.
 - **Passing isn't right on weak tests.** With no model, 12 of the 40
