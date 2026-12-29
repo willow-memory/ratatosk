@@ -1901,3 +1901,37 @@ def test_a_reply_past_the_time_is_that_function_s_miss_not_the_end(tmp_path, mon
     out = capsys.readouterr().out
     assert "no answer in 15 minutes" in out, out
     assert len(replies) < 2, "the next function was asked about"
+
+
+def test_a_line_left_of_the_function_doesnt_shift_it(tmp_path):
+    """sympy-16503: a 7B wrote a line inside brackets one space in, valid
+    Python, and _print_Sum was put back three spaces off."""
+    import ast
+
+    import fix as fixes
+
+    p = tmp_path / "shop.py"
+    p.write_text(
+        "class Shop:\n    a = 1\n\n    def total(self, n):\n        return n\n"
+    )
+    fn = ast.parse(p.read_text()).body[0].body[1]
+    t = fixes.Target(tmp_path, p, fn, "")
+    code = "    def total(self, n):\n        return max(n,\n 7)"
+    got = t.put(fixes.code_of(f"```python\n{code}\n```"))
+    ast.parse(got)
+    assert "    def total(self, n):\n        return max(n,\n" in got
+    # a string's text is never moved to make it fit
+    text = '    def total(self, n):\n        return """\n 7"""'
+    assert fixes.code_of(f"```python\n{text}\n```") == text
+
+
+def test_a_fence_inside_a_docstring_doesnt_end_the_reply():
+    """sympy-16503: Add.primitive's docstring came back with ``R```."""
+    import fix as fixes
+
+    code = 'def total(n):\n    """The ``n``` of it."""\n    return n'
+    assert fixes.code_of(f"Here:\n```python\n{code}\n```\nDone.") == code
+    assert (
+        fixes.code_of("```python\ndef total(n): return n```")
+        == "def total(n): return n"
+    )

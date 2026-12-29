@@ -194,7 +194,10 @@ DUMPED = re.compile(r'^\s+File "([^"]+\.py)", line (\d+) in (\w+)$')
 SECTION = seat.SECTION
 FRAME = re.compile(r"^([\w./-]+\.py):(\d+): in (\w+)$")
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
-FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
+#: a block ends at a fence that begins its line: a docstring may hold one
+FENCE = re.compile(r"```[\w+-]*\n(.*?)^[ \t]*```", re.S | re.M)
+#: a reply that closes its block at the end of a line of code
+LOOSE_FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
 
 
 #: seconds a reply may take
@@ -276,9 +279,31 @@ class Layered:
 
 
 def code_of(reply: str) -> str:
-    """The reply's first fenced block, else the reply."""
-    m = FENCE.search(reply)
-    return (m.group(1) if m else reply).strip("\n")
+    """The reply's first fenced block, else the reply, at no indent."""
+    m = FENCE.search(reply) or LOOSE_FENCE.search(reply)
+    return flush((m.group(1) if m else reply).strip("\n"))
+
+
+def flush(code: str) -> str:
+    """CODE with its first line at no indent. A line inside brackets may
+    begin left of the function that holds it, and dedent goes by the
+    leftmost: the function would keep an indent of its own, and not compile
+    (2026-12-28: a 7B's rewrite of sympy's _print_Sum was refused so). Such a
+    line is moved right to the first one's, when that changes no more than
+    its layout: a string's text isn't moved."""
+    first = re.match(r"[ \t]*", code).group(0)
+    if not textwrap.dedent(code).startswith((" ", "\t")):
+        return textwrap.dedent(code)
+    lines = [n.removeprefix(first) if n.startswith(first) else n.lstrip(" \t")
+             for n in code.splitlines()]  # fmt: skip
+    out = "\n".join(lines)
+    try:
+        same = ast.dump(ast.parse("if 1:\n" + code)) == ast.dump(
+            ast.parse("if 1:\n" + textwrap.indent(out, first))
+        )
+    except SyntaxError:
+        return code
+    return out if same else code
 
 
 def failures(said: str) -> list[tuple[str, list[str]]]:
