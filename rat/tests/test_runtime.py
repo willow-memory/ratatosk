@@ -254,7 +254,7 @@ def test_serve_runs_llama_cpp_python_on_this_machine_weights_not_mapped(tmp_path
     pairs = dict(zip(argv[2::2], argv[3::2]))
     assert pairs == {"--model": str(weights), "--model_alias": "coder7b",
                      "--host": "127.0.0.1", "--port": "8084", "--n_ctx": "8192",
-                     "--use_mmap": "false"}  # fmt: skip
+                     "--use_mmap": "false", "--logits_all": "false"}  # fmt: skip
 
 
 def test_serve_refuses_what_it_cant_start(tmp_path, monkeypatch, capsys):

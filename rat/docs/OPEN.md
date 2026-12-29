@@ -264,6 +264,16 @@ with it. Each is a question for the owner before it is built.
   function given, which fix finds in about half. The 7B had 5 of the 31 on
   a CPU before and 3 here, so a task or two either way is noise. Not
   measured: the 14B on a laptop (its speed, its memory), nor inside rat.
+- **The 14B on a machine like the owner's laptop (2026-12-29).** 4 cores, 16
+  GB, no GPU, window 8192. llama-cpp-python's server keeps every token's
+  score by default (`logits_all`): with it a 22,000-character prompt had the
+  14B killed for memory, and the 7B held 9.9 GB. `serve` now turns it off;
+  six replies, greedy and not, were the same with and without.
+
+  | | held | first word, 4,600 / 22,000 characters | then |
+  |---|---|---|---|
+  | 7B | 5.5 GB | 25 s / 187 s | 3.3 tokens/s |
+  | 14B | 10.9 GB | 50 s / 390 s | 1.6 tokens/s |
 - **Asking by the words first, measured (2026-12-28).** The same 7B, 40
   minutes a task, every fix allowed.
   - 20 sympy tasks rat hadn't seen. Two were used to mend fix on the way and

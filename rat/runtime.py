@@ -1191,9 +1191,11 @@ def serve(argv: list[str]) -> int:
     name = weights.stem
     print(f"serve  {name} at http://127.0.0.1:{flags['--port']}/v1, window {flags['--ctx']}, "
           "the weights read into memory once; Ctrl-C stops it", flush=True)  # fmt: skip
+    # the server keeps every token's score by default, for logprobs rat never
+    # asks for: 4 GB more by a long prompt (2026-12-29), the replies the same
     cmd = [py, "-m", "llama_cpp.server", "--model", str(weights), "--model_alias", name,
            "--host", "127.0.0.1", "--port", flags["--port"], "--n_ctx", flags["--ctx"],
-           "--use_mmap", "false",
+           "--use_mmap", "false", "--logits_all", "false",
            *(["--n_threads", flags["--threads"]] if flags["--threads"] else [])]  # fmt: skip
     for again in range(RESTARTS + 1):
         try:
