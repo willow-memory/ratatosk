@@ -274,6 +274,28 @@ with it. Each is a question for the owner before it is built.
   |---|---|---|---|
   | 7B | 5.5 GB | 25 s / 187 s | 3.3 tokens/s |
   | 14B | 10.9 GB | 50 s / 390 s | 1.6 tokens/s |
+
+  Then inside `rat fix`, handed only the issue and the tests, on the four
+  unseen sympy bugs it had fixed on Kaggle in at least one of three tries
+  (picked for that, so the easy end for it), 80 minutes a bug, fix as of
+  9025ece, the one the 7B's numbers below are from. It fixed 0 of 4; the 7B,
+  with 40 minutes, had fixed 1 (13971).
+  - 13971: asked first of the right function, wrong answer. The same question
+    without what the function uses, with the issue's own line breaks, and as
+    Kaggle worded it: 14 asks, 14 wrong here. On Kaggle 1 of 3 was right, the
+    greedy one, from the same model file: that fix was luck.
+  - 15609 (right in 3 of 3 on Kaggle): never asked of the right function.
+    Time went to the parser, whose own tests this Python breaks.
+  - 18189: asked of the right function, no answer in fix's 15 minutes. It is
+    about 2,458 tokens to write out, 25 minutes at this speed.
+  - 22714: asked of the right function three times, three wrong answers.
+  - Memory: the server was killed once, while tests ran: it held 10.6 GB, rat
+    1.6 GB and the tests 1.1 GB. `serve`'s kind of restart carried the run
+    on. Why rat grows to 1.6 GB isn't known; it held 70 MB after one ask.
+  - What a function uses is looked up by bare name, so 13971's prompt had a
+    pretty-printer's `join` for a string's `.join`, and a quantum circuit's
+    `s` for an attribute. Leaving the section out changed no answer there,
+    and an ask took 56 to 68 s rather than 79 to 107.
 - **Asking by the words first, measured (2026-12-28).** The same 7B, 40
   minutes a task, every fix allowed.
   - 20 sympy tasks rat hadn't seen. Two were used to mend fix on the way and
