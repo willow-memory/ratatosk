@@ -56,8 +56,23 @@ Or carry Willow with rat: `python willow_pin.py bundle` writes the pinned
 commit's 73 files, read from Willow's git and each held to its hash, with
 Willow's LICENSE, into `willow/` beside rat. With no `WILLOW` set, rat runs
 that bundle, still held to the pin file by file, and needs no Willow beside
-it; `WILLOW`, set, still wins. It is the build step for a package that
-carries its Willow.
+it; `WILLOW`, set, still wins.
+
+### As a package
+
+`uv build` (or `python -m build`) in this folder makes a wheel that carries
+that bundle, so what it installs needs no Willow and no git: Python 3.9 or
+newer, and nothing else. It isn't on PyPI yet; from the file:
+
+    pip install dist/willow_ratatosk-*.whl
+    ratatosk first ~/notes when does the first frost come
+
+`ratatosk VERB` is `python runtime.py VERB` everywhere below. A build with no
+Willow git to read, or with a file that isn't the pin's, stops. `code` and
+`fix` run your project's tests with the Python rat is installed in; when that
+one has no pytest, they say so, and `--python` names your project's own.
+
+From this folder instead:
 
     python runtime.py check
 

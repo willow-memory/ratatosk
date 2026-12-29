@@ -29,24 +29,31 @@ with it. Each is a question for the owner before it is built.
   owner's word: archive what is on ratatosk's head now, move rat into it,
   and release. No one but the owner uses the old package, so nothing needs
   keeping for others. The pieces:
-  - at build, `bundle` (done); Willow has a LICENSE (Apache 2.0) but no
-    NOTICE at the pinned commit; what is left is the packaging itself,
-    putting rat and its `willow/` into the wheel;
+  - at build, `bundle`, and the wheel (2026-12-29): rat's own
+    pyproject.toml, built from `rat/`. Installed with no Willow, no git and
+    nothing else, on 3.9 and 3.13, `check`, `first`, `start` and `fix
+    --code-only` ran; an edited file stopped it; over willow-ratatosk
+    1.17.1 it left nothing of the old package. Willow has a LICENSE
+    (Apache 2.0) but no NOTICE at the pinned commit;
+  - left for the owner: the archive, moving rat into ratatosk's place, the
+    version (2.0.0.dev0 is a placeholder), and the release. The pin is one
+    commit past Willow's main (ce2041f8, suspects: a suite's own skip is no
+    failure), so that commit should reach main first. Windows isn't tried;
   - the hashes are still checked before anything runs, since files in
     site-packages can be edited too; seals on hook hashes carry over;
   - `repin` and `follow` become the maintainer's: a user moves Willow by
     upgrading rat;
   - in-process (llama-cpp-python) and layered (AirLLM) as extras; the base
     install is the standard library;
-  - the console commands (`ratatosk`, `ratatosk-listen` today) become
-    rat's; release-please is already set up there.
+  - the console command `ratatosk` is rat's; `ratatosk-listen` has nothing
+    in rat to run, and goes; release-please is already set up there.
 - **Run from read-only files: it runs (2026-12-11).** rat at its head and
   a fresh `bundle`, on a read-only mount with no `__pycache__` and no
   `WILLOW`: `check` found the bundle, `start`, `ask` and `fix --code-only`
   (which mended a planted `+ 1`) ran, the box and repository elsewhere;
   and rat's whole test suite passed from the mount (218, with `WILLOW` at a
-  checkout, since the tests need one). Not yet from a wheel in a real
-  site-packages, which waits on the packaging.
+  checkout, since the tests need one). From a wheel in a real
+  site-packages since 2026-12-29.
 
 ## `code`, the seat
 

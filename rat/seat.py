@@ -909,13 +909,15 @@ class Seat:
         said once, the hooks you haven't sealed."""
         if self.pins is not None:
             return self.pins
+        import runtime
+
         hp = self.rt.load(self.root, HOOK_PIN, "willow_hook_pin")
         rows, breaks = hp.kernel.read(self.box / "record.jsonl")
         self.pins, waiting = hp.pins(self.box, rows) if not breaks else ({}, set())
         loose = [h for h in ALL_HOOKS
                  if str((self.root / hook_file(h)).resolve()) not in self.pins]  # fmt: skip
         if loose:
-            self.say(f"  hooks  not sealed by you: {', '.join(loose)}; `python runtime.py "
+            self.say(f"  hooks  not sealed by you: {', '.join(loose)}; `{runtime.ME} "
                      f"pin-hooks --box {self.box}` proposes them for your seal")  # fmt: skip
         return self.pins
 
@@ -2137,6 +2139,9 @@ def main(argv: list[str]) -> int:
     for url in {o["--url"], *(plan[:1] if plan else ())}:
         if not runtime.on_this_machine(url):
             return runtime.refuse(f"{url} is not on this machine; nothing was sent")
+    why = runtime.untestable(o.get("--python", "")) if test_files(repo) else ""
+    if why:
+        return runtime.refuse(why)
     try:
         root = runtime.pinned_root()
     except ValueError as e:

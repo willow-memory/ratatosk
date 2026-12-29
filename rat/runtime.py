@@ -147,6 +147,10 @@ import willow_pin
 
 ALIVE, ESCALATE, REFUSED = 0, 42, 2
 
+#: what you type to run rat, in what it tells you to type next: the
+#: installed command (`__main__.py`) puts its own name here
+ME = "python runtime.py"
+
 #: `python SCRIPT ARGS`, but with the script's compiled code kept between
 #: runs (osier's): Python compiles a script it is handed from source every
 #: time and keeps a module's, so the script is loaded as `__main__` from its
@@ -231,6 +235,22 @@ def memory() -> int:
 def refuse(why: str) -> int:
     print(f"refused: {why}", file=sys.stderr)
     return REFUSED
+
+
+def untestable(python: str) -> str:
+    """Why no test can run under PYTHON (this one when none is named); ""
+    when they can. Asked before anything else: installed as a tool, rat's own
+    Python has no pytest, and every test then reads as failing."""
+    py = python or sys.executable
+    try:
+        got = subprocess.run([py, "-c", "import pytest"], capture_output=True, check=False)  # fmt: skip
+    except OSError as e:
+        return f"--python {py} can't be run ({e.__class__.__name__})"
+    if got.returncode == 0:
+        return ""
+    return (f"pytest isn't installed for {py}, so no test can run: name the "
+            "Python your project's tests run under with --python (its "
+            "environment's bin/python), or install pytest for that one")  # fmt: skip
 
 
 def beside(box: Path) -> Path:
@@ -374,7 +394,6 @@ def start(argv: list[str]) -> int:
         "words": str(words), **({"mirror_of": str(repo)} if repo else {})},
         indent=1) + "\n")  # fmt: skip
     said = keep_index(box, root)
-    me = "python runtime.py"
     print(f"your box is {box}")
     print(f"  your seal key is {key}: keep it; nothing here reads it")
     if repo is not None:
@@ -386,8 +405,8 @@ def start(argv: list[str]) -> int:
     print(f"  your words list is {words}"
           f"{' (a first-day copy: add your own words)' if made_words else ''}")  # fmt: skip
     print(f"  index: {said}")
-    print(f"\nNext:\n  {me} ask --box {box} your question")
-    print(f"  {me} servers\n  {me} suggest --box {box} --model NAME your question")
+    print(f"\nNext:\n  {ME} ask --box {box} your question")
+    print(f"  {ME} servers\n  {ME} suggest --box {box} --model NAME your question")
     return ALIVE
 
 
@@ -1016,7 +1035,7 @@ def passed(verb: str, script: str, theirs: str, argv: list[str]) -> int:
     got = willow(script, theirs, *argv, root=root)
     out, err = scrubbed(root, got.stdout, got.stderr)
     sys.stdout.write(out)
-    sys.stderr.write(err.replace(Path(script).name, f"runtime.py {verb}"))
+    sys.stderr.write(err.replace(Path(script).name, f"{ME.split()[-1]} {verb}"))
     return got.returncode
 
 
@@ -1067,13 +1086,13 @@ def first(argv: list[str]) -> int:
             print(f"server {name} at {url}: {offers}")
     else:
         print("server none running here: start one (Ollama, llama.cpp's llama-server, "
-              "LM Studio, ...), or `python runtime.py serve MODEL.gguf`, "
+              f"LM Studio, ...), or `{ME} serve MODEL.gguf`, "
               "for a model's answer")  # fmt: skip
     url = running[0][1] if running else ""
     if not model and running:
         model = running[0][2].split(", ")[0]
     if not question:
-        print("next   python runtime.py first " + str(folder) + " your question")
+        print(f"next   {ME} first {folder} your question")
         return ALIVE
     if not running:
         said = io.StringIO()
@@ -1315,7 +1334,9 @@ def main(argv: list[str]) -> int:
 
         return fix.main(argv[1:])
     if not argv or argv[0] not in VERBS:
-        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        print(
+            __doc__.split("\n\n")[1].replace("python runtime.py", ME), file=sys.stderr
+        )
         return REFUSED
     script, verb = VERBS[argv[0]]
     return passed(argv[0], script, verb, argv[1:])

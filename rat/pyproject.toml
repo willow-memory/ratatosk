@@ -1,0 +1,49 @@
+# rat as a package: willow-ratatosk, the command `ratatosk`. Built from this
+# folder, never published from it: that is the owner's, when rat takes
+# ratatosk's place (docs/OPEN.md). The version is a placeholder till then.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "willow-ratatosk"
+version = "2.0.0.dev0"
+description = "A model on your own machine answers from your own files, codes and fixes failing tests; you allow every change"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Sean Campbell" }]
+keywords = ["willow", "local-first", "local-model", "coding-agent", "ratatosk"]
+dependencies = []
+
+[project.optional-dependencies]
+serve = ["llama-cpp-python[server]"]
+in-process = ["llama-cpp-python"]
+layered = ["airllm"]
+
+[project.scripts]
+ratatosk = "ratatosk.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/willow-memory/ratatosk"
+Issues = "https://github.com/willow-memory/ratatosk/issues"
+
+[tool.hatch.build.hooks.custom]
+path = "hatch_build.py"
+
+[tool.hatch.build.targets.sdist]
+only-include = [
+    "__init__.py", "__main__.py", "runtime.py", "seat.py", "fix.py", "tools.py",
+    "view.py", "layered_chat.py", "willow_pin.py", "willow.pin.json",
+    "hatch_build.py", "README.md", "LICENSE", "NOTICE",
+]
+
+[tool.hatch.build.targets.wheel]
+only-include = [
+    "__init__.py", "__main__.py", "runtime.py", "seat.py", "fix.py", "tools.py",
+    "view.py", "layered_chat.py", "willow_pin.py", "willow.pin.json",
+]
+
+[tool.hatch.build.targets.wheel.sources]
+"" = "ratatosk"

@@ -1918,6 +1918,9 @@ def main(argv: list[str]) -> int:
         p = tools.inside(repo, t)
         if p is None or not p.is_file():
             return runtime.refuse(f"{t} is not a file of {repo}")
+    why = runtime.untestable(o.get("--python", ""))
+    if why:
+        return runtime.refuse(why)
     try:
         root = runtime.pinned_root()
     except ValueError as e:
