@@ -1166,7 +1166,9 @@ def test_a_suspect_s_try_that_fixes_another_failing_test_is_judged_by_the_file(
 
     (tmp_path / "g.py").write_text("def g():\n    return 1\n")
     f = fixpy.Fix.__new__(fixpy.Fix)
-    f.s = SimpleNamespace(repo=tmp_path)
+    import runtime
+
+    f.s = SimpleNamespace(repo=tmp_path, box=tmp_path / "box", rt=runtime)
     f.tried_before, f.around, f.hung = {}, {}, False
     f.base = {"t.py::test_a", "t.py::test_b"}
     asked = []
@@ -2076,3 +2078,56 @@ def test_a_fix_that_makes_a_test_hang_is_turned_down(tmp_path, monkeypatch, caps
     out = capsys.readouterr().out
     assert "  slow  " not in out, out
     assert "107 / 100" not in (r / "shop.py").read_text(), out
+
+
+def in_a_try(tmp_path):
+    """(the repository, a `fix` in the middle of a try): the try's tests hang."""
+    import signal
+    import time
+
+    r, _ = shop(tmp_path)
+    (r / "test_shop.py").write_text(
+        "import inspect\nimport time\n\nimport shop\n\n\ndef test_total():\n"
+        "    if 'return amount + rate' not in inspect.getsource(shop):\n"
+        "        time.sleep(8)\n"
+        "    assert shop.add_tax(200) == 214\n"
+    )
+    was = (r / "shop.py").read_text()
+    p = subprocess.Popen(
+        [sys.executable, str(ROOT / "runtime.py"), "fix", "--box", tmp_path / "box",
+         "--to", r, "--code-only", "test_shop.py"], stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=ROOT)  # fmt: skip
+    end = time.monotonic() + 60
+    while (r / "shop.py").read_text() == was and time.monotonic() < end:
+        time.sleep(0.05)
+    assert (r / "shop.py").read_text() != was, "no try began"
+    return r, was, p, signal
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+def test_a_fix_told_to_end_in_a_try_puts_the_file_back(tmp_path):
+    r, was, p, signal = in_a_try(tmp_path)
+    p.send_signal(signal.SIGTERM)
+    p.communicate(timeout=30)
+    assert (r / "shop.py").read_text() == was
+    assert not (tmp_path / "box.rat" / "trying.json").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+@pytest.mark.parametrize("since", ["", "# mine\n"])
+def test_a_fix_killed_in_a_try_is_put_back_at_the_next(tmp_path, since, monkeypatch, capsys):  # fmt: skip
+    import fix as fixes
+    import seat
+
+    r, was, p, signal = in_a_try(tmp_path)
+    p.kill()
+    p.communicate(timeout=30)
+    left = (r / "shop.py").read_text() + since
+    assert left != was
+    (r / "shop.py").write_text(left)
+    s = seat.Seat(r, tmp_path / "box", Path(os.environ["WILLOW"]), "here", "m")
+    fixes.recover(s)
+    out = capsys.readouterr().out
+    # a file changed since is the person's: left, and said
+    assert (r / "shop.py").read_text() == (left if since else was), out
+    assert ("so it is left" if since else "shop.py as it was") in out, out

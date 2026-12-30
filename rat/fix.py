@@ -94,6 +94,7 @@ suspects, and no model at all.
 from __future__ import annotations
 
 import ast
+import contextlib
 import difflib
 import functools
 import hashlib
@@ -101,7 +102,9 @@ import io
 import json
 import keyword
 import math
+import os
 import re
+import signal
 import sys
 import tempfile
 import textwrap
@@ -142,6 +145,8 @@ STATEMENTS = 60
 CODE_SECONDS = 60
 #: the most failed tries a sitting remembers, so as not to run them again
 TRIED_BEFORE = 20000
+#: beside the box, while a try is in a file: what the file was
+TRYING = "trying.json"
 #: the most tests the trim of one model fix runs
 TRIM = 12
 #: how many other changes to a fixed line are tried, to see whether the
@@ -175,7 +180,7 @@ WORDS_MOST = 3000
 #: hook-checks' words when no test file imports the one it was given
 NO_TEST = "no test file imports it"
 #: hook-checks' words when the tests never ended
-HUNG = "ran past"
+HUNG = seat.HUNG
 #: how long a test may run before its stack is shown, when the tests hang
 STUCK = 20
 #: hook-checks' limit on each try once the tests have hung: a try that hangs
@@ -1000,6 +1005,74 @@ def written(p: Path, text: str) -> None:
         c.unlink(missing_ok=True)
 
 
+def sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+@contextlib.contextmanager
+def trial(s, p: Path, text: str):
+    """TEXT in P while its tests run, then P as it was. What P was is kept
+    beside the box meanwhile, so a run killed in the middle of a try doesn't
+    leave the try in your file: `recover` puts it back."""
+    before = p.read_text(encoding="utf-8")
+    note = s.rt.beside_path(s.box) / TRYING
+    note.parent.mkdir(parents=True, exist_ok=True)
+    part = note.with_suffix(".part")
+    part.write_text(json.dumps({"file": str(p), "was": before, "try": sha(text),
+                                "pid": os.getpid()}), encoding="utf-8")  # fmt: skip
+    part.replace(note)  # whole or not at all
+    try:
+        written(p, text)
+        yield
+    finally:
+        written(p, before)
+        note.unlink(missing_ok=True)
+
+
+def recover(s) -> None:
+    """The file a killed run left holding a try, as it was before it; not when
+    that run is still going, nor when the file was changed since."""
+    note = s.rt.beside_path(s.box) / TRYING
+    try:
+        doc = json.loads(note.read_text(encoding="utf-8"))
+        p, was, tried, pid = Path(doc["file"]), doc["was"], doc["try"], int(doc["pid"])
+        now = p.read_text(encoding="utf-8")
+    except (OSError, ValueError, KeyError, TypeError):
+        return  # none, or nothing in it to go by
+    if s.repo not in p.resolve().parents:
+        return  # another repository's: its own run puts it back
+    if os.name == "posix" and pid != os.getpid():
+        try:
+            os.kill(pid, 0)  # asks only whether it is there
+            return
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            return
+    if now != was and sha(now) != tried:
+        s.say(f"  note   a run was stopped in the middle of a try on {p.relative_to(s.repo)}, and "
+              f"the file changed since, so it is left; what it was before is in {note}")  # fmt: skip
+        return
+    if now != was:
+        written(p, was)
+        s.say(f"  back   {p.relative_to(s.repo)} as it was: a run stopped in the middle of a "
+              "try had left the try in it")  # fmt: skip
+    note.unlink(missing_ok=True)
+
+
+def ends() -> None:
+    """A kill or a closed terminal ends rat as Ctrl-C does, so what it was
+    trying is put back."""
+
+    def stop(n, frame):
+        raise SystemExit(128 + n)
+
+    for name in ("SIGTERM", "SIGHUP"):
+        n = getattr(signal, name, None)
+        if n is not None and signal.getsignal(n) == signal.SIG_DFL:
+            signal.signal(n, stop)
+
+
 class Fix:
     asked: frozenset | set = frozenset()
     gate = False  # whether an answer must first help a test that failed
@@ -1259,8 +1332,7 @@ class Fix:
         self.recalled = key in self.tried_before
         if self.recalled:
             return self.tried_before[key]
-        try:
-            written(t.p, t.put(code))
+        with trial(self.s, t.p, t.put(code)):
             ok, words = self.judged(t.rel, first)
             if HUNG in words and not self.hung and t.rel not in self.apart:
                 # with nothing failing early, the tests ran on past the limit:
@@ -1290,8 +1362,6 @@ class Fix:
                 ran = ran_files(words)
                 unseen = {i for i in after if i.split("::")[0] not in ran}
                 ok, after = ok and not unseen, failed_ids(words) | unseen
-        finally:
-            written(t.p, before)
         if ok or "doesn't compile" in words:
             got = ok, words, 0
         else:
@@ -1552,9 +1622,8 @@ class Fix:
                 compile(after, t.rel, "exec", dont_inherit=True)
             except (SyntaxError, ValueError) as e:
                 return False, f"{t.rel} doesn't compile: {e}"
-        before, words = t.p.read_text(encoding="utf-8"), ""
-        try:
-            written(t.p, after)
+        words = ""
+        with trial(self.s, t.p, after):
             for f in sorted({i.split("::")[0] for i in self.failed}):
                 mine = {i for i in self.failed if i.split("::")[0] == f}
                 ok, words = self.checks(f, sorted(mine))
@@ -1562,8 +1631,6 @@ class Fix:
                 # an id with no test in it: the file itself couldn't be loaded
                 if ok or (left and all("::" in i for i in left) and mine - left):
                     return True, words
-        finally:
-            written(t.p, before)
         return False, words
 
     def one(self, t: Target, once: bool = False) -> bool:
@@ -2138,12 +2205,16 @@ def main(argv: list[str]) -> int:
     if code_only:
         s = seat.Seat(repo, box, root, "no model", "code only",
                       python=o.get("--python", ""), memory=memory)  # fmt: skip
+        ends()
+        recover(s)
         return Fix(s, 0, tests, False, []).go()
     where = o.get("--url") or f"{Path(o['--layers']).name}, a layer at a time"
     window = (seat.window_of(root, o["--url"], o["--model"], card)[0]
               if "--url" in o else card.get("context"))  # fmt: skip
     s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""),
                   memory=memory, window=window)  # fmt: skip
+    ends()
+    recover(s)
     f = Fix(s, rungs[0][2], tests, model_only, rungs, issue)
     code = f.go()
     s.told_where()

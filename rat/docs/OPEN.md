@@ -316,10 +316,8 @@ with it. Each is a question for the owner before it is built.
     minutes for one fix.
   - A test file left out judges nothing, so a fix that breaks only it is
     kept. It is named when that happens.
-  - Not mended: `code`'s check after an edit runs the same tests under
-    hook-checks' own 120 seconds, and still tells the model running out of
-    time is its edit's failure. And a `fix` ended by a kill in the middle of
-    a try leaves that try in the file.
+  - `code`'s check after an edit had the same fault, and a `fix` killed in
+    the middle of a try left the try in the file; both mended the same day.
 - **Which failing test, and where to look from it (2026-12-30).** With several
   tests failing, the one whose code fits the report best is the right one in
   12 of 14 mixed cases; the first to fail, in 8. Ranking the functions by that
@@ -327,8 +325,12 @@ with it. Each is a question for the owner before it is built.
   asks of a function the real fix changes in 31 of 50 sympy tasks, was 22 (10
   gained, 1 lost). The order was chosen on 30 of them (19, was 13) and
   checked on the other 20 (12, was 9); none is truly unseen.
-  With the 7B it has fixed nothing more yet: 13971 and 14774 are fixed
-  before and after, 15609, 18189 and 22714 neither time.
+  With the 7B, 40 minutes a bug, it has fixed nothing more yet: 13971 and
+  14774 are fixed before and after, 15609, 18189 and 22714 neither time.
+  The item above did: with it 24152 (the 7B's answer, 7 minutes) and 13480
+  (code's own, once asked there) are fixed, and neither was without. That
+  is 4 of these 7, chosen as ones a model had fixed when handed the function
+  or tried here before, so not a rate to expect.
 - **Asking by the words first, measured (2026-12-28).** The same 7B, 40
   minutes a task, every fix allowed.
   - 20 sympy tasks rat hadn't seen. Two were used to mend fix on the way and

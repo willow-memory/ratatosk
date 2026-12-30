@@ -2105,3 +2105,46 @@ def test_done_with_nothing_changed_is_an_answer_when_no_named_test_fails(repo, s
     got = code(repo, server, "is tests/test_net.py right?")
     assert "  answer Raised the retry limit to 5." in got.stdout
     assert len(server.sent) == 1
+
+
+def edit_with(repo, monkeypatch, slow, new):
+    """(the seat, what the model is told) of an edit of net.py to NEW, two
+    test files reaching it: one quick, and SLOW."""
+    (repo / "test_net.py").write_text(
+        "from src import net\n\n\ndef test_net():\n    assert net.RETRY_LIMIT > 2\n"
+    )
+    (repo / "test_slow.py").write_text(slow)
+    monkeypatch.setattr(seat, "TOGETHER", 4)
+    monkeypatch.setattr(seat, "ALONE", 6)
+    said = []
+    s = seat.Seat(repo, repo.parent / "box", seat_root(), "http://127.0.0.1:9", "m",
+                  answer=lambda *a: "y", say=lambda *a: said.append(" ".join(map(str, a))),
+                  mends=False)  # fmt: skip
+    p = repo / "src" / "net.py"
+    was = p.read_text()
+    p.write_text(was.replace("RETRY_LIMIT = 3", new))
+    return s, s.checked("Edit", p, was=was), "\n".join(said)
+
+
+SLEEPS = "import time\n\nimport src.net as net\n\n\ndef test_slow():\n    assert net\n    time.sleep(30)\n"  # fmt: skip
+
+
+def test_tests_that_never_end_in_time_are_not_an_edit_s_failure(repo, monkeypatch):
+    s, told, said = edit_with(repo, monkeypatch, SLEEPS, "RETRY_LIMIT = 5")
+    assert not s.failed, told
+    assert "1 test file reach" in told and "(test_net.py): passes." in told, told
+    assert "without the edit either" in told and "test_slow.py" in told, told
+    assert "RETRY_LIMIT = 5" in (repo / "src" / "net.py").read_text()
+    assert not (repo.parent / "box.rat" / "trying.json").exists()
+
+
+def test_a_failure_shows_beside_tests_that_never_end_in_time(repo, monkeypatch):
+    s, told, said = edit_with(repo, monkeypatch, SLEEPS, "RETRY_LIMIT = 1")
+    assert s.failed and "FAILED test_net.py::test_net" in told, told
+    assert "test_slow.py" in told, told
+
+
+def test_an_edit_that_makes_a_test_hang_still_fails(repo, monkeypatch):
+    slow = SLEEPS.replace("    time.sleep", "    if net.RETRY_LIMIT == 5:\n        time.sleep")  # fmt: skip
+    s, told, said = edit_with(repo, monkeypatch, slow, "RETRY_LIMIT = 5")
+    assert s.failed and "ran past" in told, told

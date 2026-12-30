@@ -292,7 +292,15 @@ the function, fixed. The rest is code:
   the tests run out of time, each file that reaches it is run by itself on
   the code as it is; those that don't end in half the limit are said and left
   out, and the ones you asked for never are. A test that ends without the
-  try and hangs with it still turns the try down.
+  try and hangs with it still turns the try down. `code` asks the same after
+  an edit: when the tests run out of their 120 seconds together, each file
+  that reaches it is run alone, 30 seconds each, and one that doesn't end
+  without the edit either isn't the edit's failure.
+- **A run stopped in the middle of a try puts your file back.** What it was is
+  kept in `BOX.rat/trying.json` while a try is in it. Ctrl-C, a kill or a
+  closed terminal puts it back at once; after a hard kill or a power cut, the
+  next `fix` or `code` with that box does, and says so. A file you changed
+  since is left alone, and you are told where its text is.
 - **Code gives it what it needs to read.** With the function come the
   functions it calls from the repository, and the module-level names those
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,

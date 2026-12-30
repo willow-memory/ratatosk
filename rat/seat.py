@@ -186,6 +186,13 @@ NAMED = re.compile(r"[\w./-]+\.\w+")
 #: the most files the first look tests, and shows from a trail
 SHOWN = 3
 HOOK_CHECKS = "adapters/stdlib/hook-checks/hook_checks.py"
+#: what hook-checks says of tests that didn't end in time
+HUNG = "ran past"
+#: the seconds an edit's tests are given, run together: hook-checks' own
+TOGETHER = 120
+#: when an edit's tests don't end in time, the seconds each test file is given
+#: alone; without the edit, half, so one near the edge isn't the edit's doing
+ALONE = 30
 #: the longest reply asked for
 MOST = 2048
 #: the window, in tokens, the sizes here were set for; a model's own window
@@ -471,6 +478,9 @@ class Seat:
         self.fmt = 0  # which of formats() this server takes
         self.first, self.step, self.seen_reads = "", 0, {}
         self.failed = False  # whether the last checks after an edit failed
+        self.slow: set[str] = (
+            set()
+        )  # test files that don't end in time, edit or no edit
         self.went: dict = {}  # each file as an edit left it failing, the step it did, a task
         self.flips = 0  # the edits that put a file back as one before left it failing
         self.keep: set = set()  # the files a task says not to change, refused
@@ -858,6 +868,10 @@ class Seat:
             words = got.stdout.strip()
             if got.returncode != 0:
                 words = unmarked(words)[1]
+            if HUNG in words and not is_test(p.relative_to(self.repo)):
+                # before any edit: no failure, and nothing said of the code
+                words = re.sub(r", and failed:\nthe tests ran past (\d+) seconds.*",
+                               r"; they didn't end in \1 seconds, so they say nothing.", words)  # fmt: skip
             said = self.shown(words)
             if not said:
                 continue
@@ -909,7 +923,7 @@ class Seat:
                     (True, "") if got.returncode != 42 else unmarked(got.stdout.strip())
                 )
                 said = self.shown(words)
-                if not ok and said:
+                if not ok and said and HUNG not in words:
                     self.say(f"  tests  {said.splitlines()[0][:140]}")
                     parts.append(
                         f"What the tests say of {mrel}, which {rel} imports:\n{said}"
@@ -987,6 +1001,8 @@ class Seat:
             "--repo",
             self.repo,
             *(["--python", self.python] if self.python else []),
+            "--timeout",
+            str(TOGETHER),
         ]
         args = {"hook-guard": ["--box", self.box, "--also", self.rt.beside_path(self.box)],
                 "hook-leaks": [], "hook-checks": checks}.get(name, ["--box", self.box])  # fmt: skip
@@ -1035,10 +1051,62 @@ class Seat:
                 notes.append(o["additionalContext"])
         return None, notes
 
-    def checked(self, name: str, p: Path, quiet: bool = False) -> str:
+    def alone(self, f: str, limit: int) -> tuple[bool, str]:
+        """(whether the test file F passes, what it said), run by itself."""
+        py = ["--python", self.python] if self.python else []
+        got = self.rt.willow(HOOK_CHECKS, "check", "--repo", self.repo, *py, "--timeout",
+                             str(limit), f, root=self.root, **self.cap)  # fmt: skip
+        words = got.stdout.strip()
+        return (True, words) if got.returncode == 0 else unmarked(words or got.stderr)
+
+    def in_time(self, p: Path, words: str, was: str) -> tuple[bool, str]:
+        """(whether an edit's tests pass, the words) when they ran out of time
+        together: each test file alone, and one that doesn't end with the
+        edit run on WAS, the file before it. One that didn't end then either
+        says nothing of the edit (2026-12-30: 31 of 77 of sympy's own fixes
+        ran out of time in tests that never end in it)."""
+        import fix  # fix imports this module
+
+        rel = p.relative_to(self.repo).as_posix()
+        files = sorted(fix.ran_files(words))
+        self.say(
+            f"  checks the tests ran out of time; {len(files)} test files, one at a time"
+        )
+        ended, failed = [], []
+        for f in files:
+            if f in self.slow:
+                continue
+            ok, said = self.alone(f, ALONE)
+            if HUNG in said:
+                with fix.trial(self, p, was):
+                    before = self.alone(f, ALONE // 2)[1]
+                if HUNG in before:
+                    self.slow.add(f)
+                    continue
+            ended.append(f)
+            if not ok:
+                failed.append(said.split("\n", 1)[-1])
+        slow = [f for f in files if f in self.slow]
+        left = (f" {len(slow)} more didn't end in time, without the edit either, so they "
+                f"say nothing of it: {', '.join(slow)}." if slow else "")  # fmt: skip
+        n = f"{len(ended)} test file{'' if len(ended) == 1 else 's'}"
+        if failed:
+            return False, (f"{rel} compiles; {n} reach it ({', '.join(ended)}), and failed:\n"
+                           + "\n".join(failed) + ("\n" + left.strip() if left else ""))  # fmt: skip
+        if ended:
+            return (
+                True,
+                f"{rel} compiles; {n} reach it ({', '.join(ended)}): passes.{left}",
+            )
+        return True, f"{rel} compiles; no test says whether it is right.{left}"
+
+    def checked(
+        self, name: str, p: Path, quiet: bool = False, was: str | None = None
+    ) -> str:
         """hook-checks after an edit: the file compiled and the tests that
         reach it run, what failed handed back; said to the person in a line,
-        unless QUIET."""
+        unless QUIET. WAS, the file before the edit, tells a test the edit
+        made hang from one that never ends in time."""
         code, out, err = self.hook("hook-checks", "PostToolUse",
                                    {"tool_name": name, "tool_input": {"file_path": str(p)}})  # fmt: skip
         try:
@@ -1055,6 +1123,11 @@ class Seat:
             self.failed = not ok
             if ok:
                 doc = {}
+            elif HUNG in words and was is not None:
+                ok, words = self.in_time(p, words, was)
+                self.failed = not ok
+                if ok:
+                    doc = {}
         if code != 0:
             words = f"hook-checks couldn't check it: {err.strip()}"
         if words and not quiet:
@@ -1063,7 +1136,12 @@ class Seat:
             why = why_failed(words) if self.failed else ""
             if why:  # "and failed:" alone told the person nothing (2026-12-19)
                 self.say(f"  why    {tools.clip(why, 200)}")
-        if words and code == 0 and doc.get("decision") != "block":
+        if (
+            words
+            and code == 0
+            and doc.get("decision") != "block"
+            and "no test says" not in words
+        ):
             words += " Its checks pass: if that was the task, say Done."
         return words
 
@@ -1102,7 +1180,7 @@ class Seat:
         after = t.p.read_text(encoding="utf-8")
         self.rt.mirror_one(self.box, self.repo, t.p)
         self.seen_reads = {k: v for k, v in self.seen_reads.items() if k[0] != str(t.p)}
-        again = self.checked("Edit", t.p)
+        again = self.checked("Edit", t.p, was=before)
         self.mend = True
         return (f"Your edit left tests failing, and code fixed {t.name} in {t.rel} "
                 f"without you; the person allowed it:\n{diff(t.rel, before, after)}\n"
@@ -1119,7 +1197,7 @@ class Seat:
         again (2026-12-19: told only that it was put back, the 7B wrote the
         same test, `self` and all, three more times)."""
         p.write_text(before, encoding="utf-8")
-        self.checked(name, p, quiet=True)
+        self.checked(name, p, quiet=True, was=after)
         passed_before = not self.failed
         p.write_text(after, encoding="utf-8")
         self.failed = True
@@ -1342,7 +1420,9 @@ class Seat:
             p.write_text(after, encoding="utf-8")
             self.wrote.setdefault(a["path"], before)
             self.rt.mirror_one(self.box, self.repo, p)
-            said = self.mended(self.checked("Edit", p), before, after, a["path"])
+            said = self.mended(
+                self.checked("Edit", p, was=before), before, after, a["path"]
+            )
             if self.failed and not self.mend:
                 put_back = self.undone("Edit", p, a["path"], before, after, said)
                 if put_back:
@@ -1370,7 +1450,10 @@ class Seat:
             self.wrote.setdefault(a["path"], before if existed else None)
             self.rt.mirror_one(self.box, self.repo, p)
             said = self.mended(
-                self.checked("Write", p), before, a["content"], a["path"]
+                self.checked("Write", p, was=before if existed else None),
+                before,
+                a["content"],
+                a["path"],
             )
             if existed and self.failed and not self.mend:
                 put_back = self.undone(
@@ -2267,4 +2350,8 @@ def main(argv: list[str]) -> int:
     seat.steps_given = int(o["--steps"]) if "--steps" in o else 0
     if not hasattr(seat.say, "welcome"):  # the CLI's welcome holds these rows
         seat.say(said_settings(seat, whose, where))
+    import fix  # fix imports this module
+
+    fix.ends()
+    fix.recover(seat)
     return seat.sit()
