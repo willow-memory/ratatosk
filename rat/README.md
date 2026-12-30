@@ -287,6 +287,12 @@ the function, fixed. The rest is code:
   loop too, and code tries up to a hundred and twenty a function. Tests that never hung give each try ten
   times as long as their first run took, at least 10 seconds and at most
   120: a try that makes them hang is stopped in about the time they take.
+- **A test that doesn't end in time without a try judges none.** A file at
+  the core of a big project is reached by test files that take minutes. When
+  the tests run out of time, each file that reaches it is run by itself on
+  the code as it is; those that don't end in half the limit are said and left
+  out, and the ones you asked for never are. A test that ends without the
+  try and hangs with it still turns the try down.
 - **Code gives it what it needs to read.** With the function come the
   functions it calls from the repository, and the module-level names those
   read (a `load()` and the `DEFAULTS` it copies). When the failure names a key,

@@ -1036,6 +1036,8 @@ class Fix:
         self.limit: int | None = None  # hook-checks' limit, once the tests hung
         self.hung = False  # whether the tests hung before any try
         self.ended = 0.0  # the slowest run of the tests that ended, once they hung
+        # by file whose tests don't all end in time, the test files that do
+        self.apart: dict[str, set[str]] = {}
         self.near: set[str] = set()  # lines an edit just wrote, stripped: tried first
         self.graph: dict | None = None  # call-graph's, till a fix is written
         # the tries that failed, kept on the seat so a sitting's every fix shares them
@@ -1070,6 +1072,8 @@ class Fix:
         """hook-checks on REL; and when no test file imports REL itself (one
         reached only through another module), the tests the run was asked
         for, which reach it that way: never a pass for want of a test."""
+        if rel in self.apart:
+            return self.judged_apart(rel, first)
         ok, words = self.checks(rel, first)
         if not ok or NO_TEST not in words:
             return ok, words
@@ -1080,6 +1084,49 @@ class Fix:
                 ok = False
                 said.append(w)
         return ok, "\n".join(said)
+
+    def judged_apart(
+        self, rel: str, first: list[str] | None = None
+    ) -> tuple[bool, str]:
+        """`judged` for a file whose tests don't all end in time: those that
+        do, a test file at a time, the ones holding FIRST before the rest."""
+        p = self.s.repo / rel
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                compile(p.read_bytes(), rel, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as e:
+            return False, f"{rel} doesn't compile, so no test was run:\n{e}"
+        ids: dict[str, list[str]] = {}
+        for i in first or []:
+            ids.setdefault(i.split("::")[0], []).append(i)
+        said, ok = [], True
+        for f in sorted(self.apart[rel], key=lambda f: (f not in ids, f)):
+            good, words = self.checks(f, ids.get(f))
+            said.append(words)
+            ok = ok and good
+            if not good and (HUNG in words or set(ids.get(f, ())) & failed_ids(words)):
+                break
+        return ok, "\n".join(said)
+
+    def set_apart(self, rel: str, files: set[str]) -> None:
+        """Of FILES, the test files that reach REL, those that end in half
+        the limit on the code as it is, and the ones asked for. The rest say
+        nothing of a try: they ran out of time before it too (2026-12-30: the
+        right word in sympy's coth was turned down so, from code and from the
+        model, because two files of series and solvers don't end in time)."""
+        whole, slow = self.limit, []
+        self.limit = max(1, (whole or CEILING) // 2)
+        try:
+            for f in sorted(files - set(self.tests)):
+                if HUNG in self.checks(f)[1]:
+                    slow.append(f)
+        finally:
+            self.limit = whole
+        self.apart[rel] = (files | set(self.tests)) - set(slow)
+        if slow:
+            self.s.say(f"  slow   {len(slow)} of the {len(files)} test files that reach {rel} "
+                       f"don't end in time before any try, so they judge none: {', '.join(slow)}")  # fmt: skip
 
     def failing(self) -> tuple[int, str]:
         """(how many tests fail, what failed) over the tests asked for. A
@@ -1215,6 +1262,13 @@ class Fix:
         try:
             written(t.p, t.put(code))
             ok, words = self.judged(t.rel, first)
+            if HUNG in words and not self.hung and t.rel not in self.apart:
+                # with nothing failing early, the tests ran on past the limit:
+                # whether they would have before says if the try did it
+                written(t.p, before)
+                self.set_apart(t.rel, ran_files(words))
+                written(t.p, t.put(code))
+                ok, words = self.judged(t.rel, first)
             after = failed_ids(words)
             # hook-checks runs the test files that import REL itself; a file
             # of FIRST that reaches it through another module never ran, pass
@@ -1242,7 +1296,8 @@ class Fix:
             got = ok, words, 0
         else:
             still = [i for i in after if t.test and own(i, t.test)]
-            good = bool(after) and after < self.base and not still and not idle
+            good = (bool(after) and after < self.base and not still and not idle
+                    and HUNG not in words)  # fmt: skip
             got = good, words, len(after)
         if not got[0] and not self.hung and len(self.tried_before) < TRIED_BEFORE:
             self.tried_before[key] = (
@@ -1472,6 +1527,9 @@ class Fix:
         till a fix is written, so run once a file."""
         if t.rel not in self.bases:
             words = self.judged(t.rel)[1]
+            if HUNG in words and not self.hung and t.rel not in self.apart:
+                self.set_apart(t.rel, ran_files(words))
+                words = self.judged(t.rel)[1]
             base = failed_ids(words)
             # an asked test file that reaches REL only through another
             # module isn't among those run for it: what fails there before

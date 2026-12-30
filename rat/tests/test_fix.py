@@ -2035,3 +2035,44 @@ def test_an_edit_that_only_quiets_a_test_nobody_asked_about_isnt_kept(tmp_path, 
     assert "visit in parser.py" in got.stdout, got.stdout  # it did try there
     assert "kept   fix row" not in got.stdout, got.stdout
     assert (r / "parser.py").read_text() == before
+
+
+def in_time(monkeypatch, tmp_path, reply, slow):
+    """`fix` on shop.py, in process, with SLOW as one more test file that
+    reaches it, and a limit of four seconds."""
+    import fix as fixes
+    import seat
+
+    r, issue = shop(tmp_path)
+    (r / "test_slow.py").write_text(slow)
+    monkeypatch.setattr(fixes, "FLOOR", 4)
+    monkeypatch.setattr(fixes, "CEILING", 4)
+    monkeypatch.setattr(sys, "stdin", io.StringIO("y\n" * 5))
+    s = seat.Seat(r, tmp_path / "box", Path(os.environ["WILLOW"]), "here", "m")
+    f = fixes.Fix(s, 1, ["test_shop.py"], True, [("m", lambda text, run: reply, 1)],
+                  issue.read_text())  # fmt: skip
+    f.go()
+    return r
+
+
+def test_a_test_file_that_never_ends_in_time_turns_down_no_fix(tmp_path, monkeypatch, capsys):  # fmt: skip
+    """sympy-13480: the right word was turned down, from code and the model
+    both, because files of series and solvers that reach it don't end in time."""
+    slow = (
+        "import shop, time\n\n\ndef test_slow():\n    assert shop\n    time.sleep(30)\n"
+    )
+    r = in_time(monkeypatch, tmp_path, TAXED, slow)
+    out = capsys.readouterr().out
+    assert "  slow   1 of the 2 test files that reach shop.py don't end in time" in out, out  # fmt: skip
+    assert "107 / 100" in (r / "shop.py").read_text(), out
+
+
+def test_a_fix_that_makes_a_test_hang_is_turned_down(tmp_path, monkeypatch, capsys):
+    slow = (
+        "import inspect\nimport time\n\nimport shop\n\n\ndef test_slow():\n"
+        "    if '107 / 100' in inspect.getsource(shop):\n        time.sleep(30)\n"
+    )
+    r = in_time(monkeypatch, tmp_path, TAXED, slow)
+    out = capsys.readouterr().out
+    assert "  slow  " not in out, out
+    assert "107 / 100" not in (r / "shop.py").read_text(), out
