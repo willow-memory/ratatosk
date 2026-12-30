@@ -355,6 +355,24 @@ def defs(p: Path) -> list[ast.FunctionDef]:
     ]
 
 
+def tests_in(p: Path) -> dict[str, tuple[int, int]]:
+    """The lines of each test in P, by the name pytest gives it: test_x, or
+    TestIt.test_x."""
+    try:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+    except (SyntaxError, ValueError, OSError, UnicodeDecodeError):
+        return {}
+    out, left = {}, [("", tree)]
+    while left:
+        above, at = left.pop()
+        for n in at.body:
+            if isinstance(n, ast.ClassDef):
+                left.append((f"{above}{n.name}.", n))
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                out[above + n.name] = span(n)
+    return out
+
+
 def span(fn) -> tuple[int, int]:
     """The function's first and last line, its decorators included."""
     first = min([fn.lineno, *(d.lineno for d in fn.decorator_list)])
@@ -398,10 +416,11 @@ class Target:
         return "".join(lines[: self.first - 1]) + body + "".join(lines[self.last :])
 
 
-def targets(repo: Path, said: str) -> list[Target]:
-    """Where each failure lands, in the repository's own code."""
+def targets(repo: Path, said: str, about: str = "") -> list[Target]:
+    """Where each failure lands, in the repository's own code; those of the
+    test ABOUT first, when it is given."""
     out: list[Target] = []
-    for name, lines in failures(said):
+    for name, lines in sorted(failures(said), key=lambda f: f[0] != about):
         frames = [(m.group(1), int(m.group(2)), m.group(3), i)
                   for i, s in enumerate(lines) if (m := FRAME.match(s))]  # fmt: skip
         failure = "\n".join(lines).strip()
@@ -439,7 +458,7 @@ def targets(repo: Path, said: str) -> list[Target]:
         if t.key not in seen:
             seen.add(t.key)
             uniq.append(t)
-    return leaf_first(repo, uniq)
+    return sorted(leaf_first(repo, uniq), key=lambda t: bool(about) and t.test != about)
 
 
 def spawned(repo: Path, said: str) -> list[Target]:
@@ -764,6 +783,28 @@ def names(node) -> set[str]:
     }
 
 
+#: what a string, list, dict, set, tuple or number answers to by itself
+BUILTIN = {n for c in (str, bytes, list, dict, set, tuple, int, float) for n in dir(c)}
+
+
+def outside(fn) -> set[str]:
+    """The names FN reads that may be the repository's: not the ones it binds
+    itself (a parameter `s` isn't a function named s), nor a method every
+    string or list has (`", ".join` isn't a printer's join), unless it is
+    asked of self or cls."""
+    own = {a.arg for a in ast.walk(fn) if isinstance(a, ast.arg)} | {
+        n.id for n in ast.walk(fn)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    }  # fmt: skip
+    got = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)} - own
+    for n in ast.walk(fn):
+        if isinstance(n, ast.Attribute):
+            mine = isinstance(n.value, ast.Name) and n.value.id in ("self", "cls")
+            if mine or n.attr not in BUILTIN:
+                got.add(n.attr)
+    return got
+
+
 def uses(t: Target, most: int = 3000) -> str:
     """What the function uses from the repository's own code, to read: each
     function it calls that is defined elsewhere, and the module-level names
@@ -775,7 +816,7 @@ def uses(t: Target, most: int = 3000) -> str:
     if fn is None:
         return ""
     out, seen = [], {(t.p, t.name)}
-    for name in sorted(names(fn)):
+    for name in sorted(outside(fn)):
         found = defined(t.repo, name)
         if not found or (found[0], name) in seen:
             continue
@@ -1618,20 +1659,51 @@ class Fix:
             return []
         out: list[Target] = []
         ranks: list[dict] = []
-        for t, g in self.ran(said, SWEEP, done):
+        # the count of failing tests would have the others outvote the one the
+        # task is about
+        about = self.fits(said)[0]
+        rows = self.fitted(said, done)[:SWEEP] if about else self.ran(said, SWEEP, done)
+        for t, g in rows:
             t.why = f"{t.name} is the next suspect"
             out.append(t)
             g["at"] = f"{t.name} in {t.rel}:{t.first}"
             ranks.append(g)
         if not out:
             return []
-        self.s.say(f"  trail  {why}; the suspects, by the tests that ran them:")
+        by = f"how they fit {about}" if about else "the tests that ran them"
+        self.s.say(f"  trail  {why}; the suspects, by {by}:")
         for g in ranks[: UP + 1]:
             self.s.say(f"         {g['score']:.2f}  {g['at']}  ({g['failed']} failing "
                        f"ran it, {g['passed']} passing)")  # fmt: skip
         out[0].up = out[1 : UP + 1]
         out[0].rest = out[UP + 1 : SWEEP]
         return out[:1]
+
+    def fits(self, said: str) -> tuple[str, str, str]:
+        """(name, failure, code) of the failing test the task is about: with
+        the task's words and several failing, the one whose own code they fit
+        best, else the first, its name left out: no words chose it. The others may fail for a reason of their own
+        (2026-12-29, sympy-15609: this Python breaks two parser tests, and
+        fix gave its time to the parser)."""
+        fs = [(n, "\n".join(ls).strip()) for n, ls in failures(said)]
+        if not fs:
+            return "", said.strip(), ""
+        ids, codes, read = failed_ids(said), [], {}
+        for name, _ in fs:
+            code = ""
+            for tid in sorted(i for i in ids if own(i, name)):
+                p = tools.inside(self.s.repo, tid.split("::")[0])
+                if p is None or not p.is_file():
+                    continue
+                if p not in read:
+                    read[p] = tests_in(p), p.read_text(encoding="utf-8").splitlines()
+                if at := read[p][0].get(name.partition("[")[0]):
+                    code = "\n".join(read[p][1][at[0] - 1 : at[1]])
+                    break
+            codes.append(code)
+        order = by_words(self.issue, codes) if self.issue and len(fs) > 1 else []
+        k = order[0] if order else 0
+        return fs[k][0] if order else "", fs[k][1], codes[k]
 
     def ran(self, said: str, most: int, done: set) -> list[tuple[Target, dict]]:
         """(target, suspects' row) of the functions the failing tests ran, at
@@ -1643,8 +1715,7 @@ class Fix:
             self.s.say(f"  suspects {got.stderr.strip()}")
         if got.returncode != 0:
             return []
-        first = failures(said)
-        failure = "\n".join(first[0][1]).strip() if first else said.strip()
+        failure = self.fits(said)[1]
         out, read = [], {}  # each file parsed once
         for g in json.loads(got.stdout):
             p = tools.inside(self.s.repo, g["path"])
@@ -1657,21 +1728,45 @@ class Fix:
                 out.append((Target(self.s.repo, p, fn, failure), g))
         return out
 
-    def worded(self, said: str) -> list[Target]:
-        """The functions the failing tests ran, in the order the task's words
-        rank them, the first WORDED; none when the tests hang."""
-        if self.hung:
-            return []
-        ts = [t for t, _ in self.ran(said, EVERYONE, set())]
+    def long(self, t: Target) -> int:
+        """About how many tokens T is to write out, when that is more than
+        the first ask waits for; else 0."""
+        n = tokens(t.source(), 4)
+        return n if n > self.s.sizes["fix reply"] else 0
+
+    def fitted(self, said: str, done: set) -> list[tuple[Target, dict]]:
+        """What the failing tests ran, as `ran` gives it: the one the task's
+        words fit best (of those short enough to ask of now), then in the
+        order the failing test the task is about fits them, by its code and
+        its failure. On 50 sympy tasks (2026-12-30) a function the real fix
+        changes was among the first eight in 27 by the task's words, 35 by
+        the test; the task's own first is kept for the bug it names and its
+        test doesn't."""
+        rows = self.ran(said, EVERYONE, done)
         texts: dict = {}
-        for t in ts:
+        for t, _ in rows:
             if t.p not in texts:
                 texts[t.p] = t.p.read_text(encoding="utf-8").splitlines()
         codes = [
             f"{t.rel} {t.name} {t.name}\n" + "\n".join(texts[t.p][t.first - 1 : t.last])
-            for t in ts
+            for t, _ in rows
         ]
-        return [ts[i] for i in by_words(self.issue, codes)[:WORDED]]
+        _, failure, code = self.fits(said)
+        task = by_words(self.issue, codes)
+        test = by_words(f"{code}\n{failure}", codes) if code else []
+        n = next((k + 1 for k, i in enumerate(task) if not self.long(rows[i][0])), 0)
+        return [rows[i] for i in dict.fromkeys(task[:n] + test + task)]
+
+    def worded(self, said: str) -> list[Target]:
+        """The first of `fitted`, up to WORDED to ask of now; the long ones
+        met on the way wait and aren't counted. None when the tests hang."""
+        out, now = [], 0
+        for t, _ in self.fitted(said, set()) if not self.hung else []:
+            if now == WORDED:
+                break
+            now += not self.long(t)
+            out.append(t)
+        return out
 
     def asked_by_words(self, said: str) -> bool | None:
         """Each function the task's words rank first, tried once; True once
@@ -1680,13 +1775,14 @@ class Fix:
         ts = self.worded(said)
         self.failed = failed_ids(said)
         if ts:
-            self.s.say(f"  words  the {len(ts)} functions the failing tests ran that the "
-                       "task's words fit best, the model asked once of each:")  # fmt: skip
+            now = sum(not self.long(t) for t in ts)
+            self.s.say(f"  words  the {now} function{'' if now == 1 else 's'} the failing tests ran that the "
+                       "task and its test fit best, the model asked once of each:")  # fmt: skip
         for t in ts:
             # written out at a laptop's 3 tokens a second, sympify is 15
             # minutes: long ones wait for the runs that follow the trail
-            long = tokens(t.source(), 4)
-            if long > self.s.sizes["fix reply"]:
+            long = self.long(t)
+            if long:
                 self.s.say(
                     f"  later  {t.name} in {t.rel}: about {long:,} tokens to write out"
                 )
@@ -1846,10 +1942,19 @@ class Fix:
                     n, said = self.failing()
                     say(f"  now    {n} test{'' if n == 1 else 's'} fail")
                     continue
-            ts = [t for t in targets(self.s.repo, said) if t.key not in done]
-            placed = bool(ts)
-            if not ts:
+            about = self.fits(said)[0]
+            if about and about != failures(said)[0][0]:
+                say(
+                    f"  about  {about}, of the failing tests the one the task's words fit"
+                )
+            ts = [t for t in targets(self.s.repo, said, about) if t.key not in done]
+            # a trail of another test's says nothing of the one it is about
+            other = ts if about and not any(t.test == about for t in ts) else []
+            placed = bool(ts) and not other
+            if not placed:
                 ts = self.suspected(said, done)
+            if not ts and other:
+                ts, placed = other, True
             if not ts:
                 ts = [t for t in spawned(self.s.repo, said) if t.key not in done]
                 if ts:

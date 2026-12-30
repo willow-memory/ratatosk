@@ -1796,6 +1796,70 @@ def test_words_rank_by_the_parts_of_a_name_and_leave_out_what_holds_none():
     assert fixes.by_words("words", []) == []
 
 
+def two_bugs(tmp_path):
+    """The shop, and a parser whose test fails for a reason of its own, in a
+    file and a test that come first by name."""
+    r, issue = shop(tmp_path)
+    (r / "grammar.py").write_text("def parse(text):\n    return int(text) + 1\n")
+    (r / "test_grammar.py").write_text(
+        "import grammar\n\n\nclass TestParse:\n    def test_number(self):\n"
+        "        assert grammar.parse('2') == 2\n"
+    )
+    (r / "test_shop.py").write_text(
+        "import shop\n\n\ndef test_tax_is_percent_of_the_amount():\n"
+        "    got = [shop.total([100, 100])]\n    assert got == [214]\n"
+    )
+    return r, issue
+
+
+def test_of_several_failing_the_test_the_words_fit_is_worked_on(tmp_path, server):
+    r, issue = two_bugs(tmp_path)
+    server.replies = [TAXED]
+    server.reply = "I can't."
+    got = fix(r, server, "y", tests=("--issue", str(issue), "test_grammar.py", "test_shop.py"))  # fmt: skip
+    assert "2 tests fail" in got.stdout, got.stdout + got.stderr
+    first = server.sent[0]["messages"][0]["content"]
+    failure = first.split("What fails:")[1].split("The code, from")[0]
+    assert "214" in failure and "parse" not in failure, failure
+    assert "107 / 100" in (r / "shop.py").read_text()
+
+
+def test_the_trail_starts_at_the_test_the_words_fit_when_no_ask_helped(tmp_path, server):  # fmt: skip
+    r, issue = two_bugs(tmp_path)
+    server.replies = ["I can't."] * 60
+    out = fix(r, server, tests=("--issue", str(issue), "test_grammar.py", "test_shop.py")).stdout  # fmt: skip
+    after = out.split("  about  test_tax_is_percent_of_the_amount, of the failing")
+    assert len(after) == 2, out
+    assert "in shop.py" in after[1].split("  task   ")[1].splitlines()[0], out
+
+
+def test_a_test_in_a_class_is_read_by_the_name_pytest_gives_it(tmp_path):
+    import fix as fixes
+
+    p = tmp_path / "test_x.py"
+    p.write_text("class TestA:\n    def test_n(self):\n        pass\n\n\ndef test_n():\n    pass\n")  # fmt: skip
+    assert fixes.tests_in(p) == {"test_n": (6, 7), "TestA.test_n": (2, 3)}
+
+
+def test_what_a_function_uses_leaves_out_its_own_names_and_a_string_s_join(tmp_path):
+    """sympy-13971 (2026-12-29): `s`, a parameter, brought a quantum circuit's
+    s, and `", ".join` a pretty-printer's join."""
+    import fix as fixes
+
+    (tmp_path / "circuit.py").write_text("class Q:\n    def s(self, a):\n        return a\n")  # fmt: skip
+    (tmp_path / "pretty.py").write_text("class F:\n    def join(self, d, a):\n        return d\n")  # fmt: skip
+    (tmp_path / "helper.py").write_text("def shown(x):\n    return str(x)\n")
+    at = tmp_path / "latex.py"
+    at.write_text(
+        "from helper import shown\n\n\nclass P:\n    def index(self, x):\n        return x\n\n"
+        "    def seq(self, s):\n        return ', '.join(shown(self.index(e)) for e in s)\n"
+    )
+    fn = next(f for f in fixes.defs(at) if f.name == "seq")
+    text = fixes.uses(fixes.Target(tmp_path, at, fn, ""))
+    assert "helper.py" in text and "def index" in text, text
+    assert "circuit.py" not in text and "pretty.py" not in text, text
+
+
 def test_issue_words_are_refused_with_no_model_to_read_them(tmp_path):
     r, issue = shop(tmp_path)
     got = rat("fix", "--box", tmp_path / "box", "--code-only", "--to", r,
