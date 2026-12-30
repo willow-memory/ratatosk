@@ -288,7 +288,10 @@ with it. Each is a question for the owner before it is built.
     Time went to the parser, whose own tests this Python breaks.
   - 18189: asked of the right function, no answer in fix's 15 minutes. It is
     about 2,458 tokens to write out, 25 minutes at this speed.
-  - 22714: asked of the right function three times, three wrong answers.
+  - 22714: asked of the right function three times. This said "three wrong
+    answers"; the first, asked again and judged on 2026-12-30, passes the
+    task's tests: rat had turned it down (the next item). So the 0 of 4 is
+    rat's as much as the 14B's, and hasn't been run again.
   - Memory: the server was killed once, while tests ran: it held 10.6 GB, rat
     1.6 GB and the tests 1.1 GB. `serve`'s kind of restart carried the run
     on. Why rat grows to 1.6 GB isn't known; it held 70 MB after one ask.
@@ -296,6 +299,36 @@ with it. Each is a question for the owner before it is built.
     pretty-printer's `join` for a string's `.join`, and a quantum circuit's
     `s` for an attribute. Leaving the section out changed no answer there,
     and an ask took 56 to 68 s rather than 79 to 107.
+- **Right fixes were turned down for tests that never end in time
+  (2026-12-30).** After the failing test passes, the test files that reach
+  the changed file run too, under ten times as long as the tests asked for
+  took. In a big project some of those files don't end in that, with the fix
+  or without it, and running out of time was counted as failing.
+  - Measured with sympy's own fix put in place, 77 tasks: `fix` kept 46 and
+    turned down 31, every one for time (6 of the 31 run again alone, the
+    same). It now keeps 77 of 77. No model is in this: it says what fix would
+    have done with a perfect answer.
+  - So every count of what fix fixes in sympy from before this is too low by
+    an unknown amount, the "of 9 asked, 1 fixed: the model is the limit"
+    below included.
+  - The price: once a file, each test file that reaches it is run alone. The
+    check of the 77 took 6,940 s, was 4,324; for a file at sympy's core, 9
+    minutes for one fix.
+  - A test file left out judges nothing, so a fix that breaks only it is
+    kept. It is named when that happens.
+  - Not mended: `code`'s check after an edit runs the same tests under
+    hook-checks' own 120 seconds, and still tells the model running out of
+    time is its edit's failure. And a `fix` ended by a kill in the middle of
+    a try leaves that try in the file.
+- **Which failing test, and where to look from it (2026-12-30).** With several
+  tests failing, the one whose code fits the report best is the right one in
+  12 of 14 mixed cases; the first to fail, in 8. Ranking the functions by that
+  test's code and failure, after the report's own first pick, the first round
+  asks of a function the real fix changes in 31 of 50 sympy tasks, was 22 (10
+  gained, 1 lost). The order was chosen on 30 of them (19, was 13) and
+  checked on the other 20 (12, was 9); none is truly unseen.
+  With the 7B it has fixed nothing more yet: 13971 and 14774 are fixed
+  before and after, 15609, 18189 and 22714 neither time.
 - **Asking by the words first, measured (2026-12-28).** The same 7B, 40
   minutes a task, every fix allowed.
   - 20 sympy tasks rat hadn't seen. Two were used to mend fix on the way and
