@@ -291,7 +291,15 @@ with it. Each is a question for the owner before it is built.
   - 22714: asked of the right function three times. This said "three wrong
     answers"; the first, asked again and judged on 2026-12-30, passes the
     task's tests: rat had turned it down (the next item). So the 0 of 4 is
-    rat's as much as the 14B's, and hasn't been run again.
+    rat's as much as the 14B's.
+  - Run again on 2026-12-30 with the two items below in, 80 minutes a bug: 1
+    of 4. 15609 is fixed (46 minutes, 6 asks), and in the same run the parser
+    this Python breaks. 13971 and 18189 aren't. 22714 ran out at 80 minutes
+    with the right answer found, three times of three, and not yet shown;
+    put in by hand, it passes the task's tests. An answer given up on (the
+    item after this) had taken 30 of its minutes. The 7B, 40 minutes a bug,
+    has 1 of these 4 (13971); its 15609 wasn't run again after the slow-test
+    fix. The server wasn't killed for memory this time.
   - Memory: the server was killed once, while tests ran: it held 10.6 GB, rat
     1.6 GB and the tests 1.1 GB. `serve`'s kind of restart carried the run
     on. Why rat grows to 1.6 GB isn't known; it held 70 MB after one ask.
@@ -299,6 +307,15 @@ with it. Each is a question for the owner before it is built.
     pretty-printer's `join` for a string's `.join`, and a quantum circuit's
     `s` for an attribute. Leaving the section out changed no answer there,
     and an ask took 56 to 68 s rather than 79 to 107.
+- **An answer given up on goes on being written (2026-12-30), open.** After 15
+  minutes fix stops waiting, but llama-cpp-python's server, asked without
+  streaming, doesn't notice and writes on, and the next question waits behind
+  it. In the 14B's run the server spent 34 minutes on 18189's `diophantine`
+  (2,416 tokens) after that run was over, and the first two questions of
+  22714 got no answer in their 15 minutes each. The same happens inside one
+  `fix`, with any model slow enough. Streaming the reply, and closing it when
+  the time is up, should end it: that server looks for a closed line between
+  tokens when it streams. Not built or tried.
 - **Right fixes were turned down for tests that never end in time
   (2026-12-30).** After the failing test passes, the test files that reach
   the changed file run too, under ten times as long as the tests asked for
