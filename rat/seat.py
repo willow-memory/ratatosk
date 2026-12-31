@@ -387,17 +387,79 @@ def formats(only: tuple = TOOLS) -> list[dict]:
     ]  # fmt: skip
 
 
+#: seconds a reply may take
+ANSWER = 900
+
+
 def post(url: str, model: str, chat: list[dict], fmt: dict, most: int = MOST) -> str:
     body = {"model": model, "messages": chat, "temperature": 0, "seed": 0,
             "max_tokens": most, **({"response_format": fmt} if fmt else {})}  # fmt: skip
-    req = urllib.request.Request(
-        url.rstrip("/") + "/chat/completions",
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-    )
-    with urllib.request.urlopen(req, timeout=900) as r:
+    return replied(url, body, ANSWER)
+
+
+def replied(url: str, body: dict, limit: float) -> str:
+    """What the model says to BODY, read as it is written, for LIMIT seconds
+    in all; then TimeoutError, and the line is closed. A server asked for the
+    whole reply at once doesn't notice that nobody waits any more: it writes
+    on, and the next question waits behind it (2026-12-30: 34 minutes)."""
+    import http.client
+    import socket
+    import time
+
+    end = time.monotonic() + limit
+
+    def opened(stream: bool):
+        return urllib.request.urlopen(
+            urllib.request.Request(
+                url.rstrip("/") + "/chat/completions",
+                data=json.dumps({**body, "stream": stream}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            ),
+            timeout=max(1.0, end - time.monotonic()),
+        )
+
+    def whole(r) -> str:
         doc = json.loads(r.read().decode("utf-8"))
-    return doc["choices"][0]["message"]["content"] or ""
+        return doc["choices"][0]["message"]["content"] or ""
+
+    try:
+        with opened(True) as r:
+            if "event-stream" not in (r.headers.get("Content-Type") or ""):
+                return whole(r)  # a server that doesn't stream
+            said, begun = [], False
+            sock = getattr(getattr(r.fp, "raw", None), "_sock", None)
+            while True:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError(f"no whole reply in {limit:.0f} seconds")
+                if sock is not None:
+                    sock.settimeout(left)
+                line = r.readline()
+                if not line:
+                    break
+                if not line.startswith(b"data:"):
+                    continue  # a blank line, or a ping while the prompt is read
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    return "".join(said)
+                doc = json.loads(data.decode("utf-8"))
+                if doc.get("error"):
+                    raise OSError(f"the server broke off: {doc['error']}")
+                begun = True
+                for c in doc.get("choices") or []:
+                    said.append((c.get("delta") or {}).get("content") or "")
+                    if c.get("finish_reason"):
+                        return "".join(said)
+        if begun:
+            raise ConnectionError("the server stopped in the middle of a reply")
+        # it ended with nothing said: llama-cpp-python's way to refuse a prompt
+        # too long for its window. Asked whole, it says why.
+        with opened(False) as r:
+            return whole(r)
+    except socket.timeout as e:  # TimeoutError itself only from Python 3.10
+        raise TimeoutError(str(e)) from e
+    except http.client.HTTPException as e:  # the line cut inside a piece
+        raise ConnectionError(f"the server stopped: {e!r}") from e
 
 
 def came_back(url: str, wait: float, every: float = 2.0) -> bool:

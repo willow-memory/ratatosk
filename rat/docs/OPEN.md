@@ -307,15 +307,20 @@ with it. Each is a question for the owner before it is built.
     pretty-printer's `join` for a string's `.join`, and a quantum circuit's
     `s` for an attribute. Leaving the section out changed no answer there,
     and an ask took 56 to 68 s rather than 79 to 107.
-- **An answer given up on goes on being written (2026-12-30), open.** After 15
-  minutes fix stops waiting, but llama-cpp-python's server, asked without
-  streaming, doesn't notice and writes on, and the next question waits behind
-  it. In the 14B's run the server spent 34 minutes on 18189's `diophantine`
-  (2,416 tokens) after that run was over, and the first two questions of
-  22714 got no answer in their 15 minutes each. The same happens inside one
-  `fix`, with any model slow enough. Streaming the reply, and closing it when
-  the time is up, should end it: that server looks for a closed line between
-  tokens when it streams. Not built or tried.
+- **An answer given up on is no longer written on (2026-12-31).** After 15
+  minutes fix stopped waiting, but llama-cpp-python's server, asked for the
+  whole reply at once, doesn't notice and writes on, and the next question
+  waits behind it. In the 14B's run the server spent 34 minutes on 18189's
+  `diophantine` (2,416 tokens) after that run was over, and the first two
+  questions of 22714 got no answer in their 15 minutes each. `code` and `fix`
+  now read a reply as it is written and close the line when the time is up,
+  or when rat itself ends. On the real server with the 7B, a long answer left
+  at 12 seconds: the next, of one word, came after 54.5 s before and 1.2 s
+  now. One greedy reply was the same both ways, and a prompt past the window
+  is still refused with its reason.
+  - A server that doesn't stream answers as before. `ask` goes through
+    Willow's openai-compatible, which asks for the whole reply, so an `ask`
+    given up on still holds the next question up.
 - **Right fixes were turned down for tests that never end in time
   (2026-12-30).** After the failing test passes, the test files that reach
   the changed file run too, under ten times as long as the tests asked for

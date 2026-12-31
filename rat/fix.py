@@ -206,7 +206,7 @@ LOOSE_FENCE = re.compile(r"```[\w+-]*\n(.*?)```", re.S)
 
 
 #: seconds a reply may take
-ANSWER = 900
+ANSWER = seat.ANSWER
 
 
 def tokens(text: str, each: int = 3) -> int:
@@ -219,25 +219,17 @@ def tokens(text: str, each: int = 3) -> int:
 def post(url: str, model: str, text: str, run: int, most: int = 1024) -> str:
     """One new chat: TEXT, and the reply. Run 0 at temperature 0; the rest
     at 0.7, each with its own seed."""
-    import json
-
     body = {"model": model, "messages": [{"role": "user", "content": text}],
             "temperature": 0 if run == 0 else 0.7, "seed": run, "max_tokens": most}  # fmt: skip
-    req = urllib.request.Request(url.rstrip("/") + "/chat/completions",
-                                 data=json.dumps(body).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"})  # fmt: skip
     try:
-        with urllib.request.urlopen(req, timeout=ANSWER) as r:
-            doc = json.loads(r.read().decode("utf-8"))
+        return seat.replied(url, body, ANSWER)
     except urllib.error.HTTPError:
         raise
     except (urllib.error.URLError, ConnectionError):
         # a server that was killed (serve starts it again) is waited for, once
         if not seat.came_back(url, seat.BACK):
             raise
-        with urllib.request.urlopen(req, timeout=ANSWER) as r:
-            doc = json.loads(r.read().decode("utf-8"))
-    return doc["choices"][0]["message"]["content"] or ""
+        return seat.replied(url, body, ANSWER)
 
 
 class Layered:
