@@ -2182,7 +2182,7 @@ def main(argv: list[str]) -> int:
         return runtime.refuse(why)
     if named:
         print(f"  card   {named}'s card" + ("" if card else ", which sets nothing yet"))
-    memory = card.get("test memory", runtime.memory() // 2 or None)
+    memory = card.get("test memory", runtime.tests_memory())
     runs, rungs = int(o.get("--runs", card.get("fix runs", 3))), []
     if "--url" in o:
         url, name = o["--url"], o["--model"]
@@ -2197,6 +2197,7 @@ def main(argv: list[str]) -> int:
     if code_only:
         s = seat.Seat(repo, box, root, "no model", "code only",
                       python=o.get("--python", ""), memory=memory)  # fmt: skip
+        s.measured = "test memory" not in card
         ends()
         recover(s)
         return Fix(s, 0, tests, False, []).go()
@@ -2205,6 +2206,7 @@ def main(argv: list[str]) -> int:
               if "--url" in o else card.get("context"))  # fmt: skip
     s = seat.Seat(repo, box, root, where, rungs[0][0], python=o.get("--python", ""),
                   memory=memory, window=window)  # fmt: skip
+    s.measured = "test memory" not in card
     ends()
     recover(s)
     f = Fix(s, rungs[0][2], tests, model_only, rungs, issue)

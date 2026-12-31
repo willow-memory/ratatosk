@@ -75,9 +75,10 @@ times running, three at most), `flips` (2: a file put back this many
 times as an earlier edit left it, failing, ends the task), `mend lines`
 (3: the edit the
 mend takes on), `fix runs` (3: the model's runs when a stuck sitting hands
-its tests to fix) and `test memory` (half this machine's: what a run of the
-tests may take, so a test a bad edit made eat memory fails, not the model
-server beside it; `none` for no limit). `--steps` still wins.
+its tests to fix) and `test memory` (half this machine's, or what is free
+beside the model less 2 GiB when that is less: what a run of the tests may
+take, so a test a bad edit made eat memory fails, not the model server
+beside it; `none` for no limit). `--steps` still wins.
 
 With `--plan yes`, before any change the task's places are found by code,
 as the Forge finds them (each function, class and constant its words name,
@@ -558,6 +559,7 @@ class Seat:
         self.cap = tested(
             runtime.capped(memory)
         )  # subprocess.run's arguments for a test run
+        self.measured = False  # whether the machine set that limit, not a card or you
         self.stuck = stuck  # the same action asked this many times ends the task
         self.flip_limit = flips  # a file put back failing this many times ends the task
         self.window = window or BASE  # the model's window, in tokens
@@ -694,6 +696,8 @@ class Seat:
         """One ask of a model, added to this sitting's file of them: what it
         was sent (after privacy, as it was sent), then its reply. The
         messages the last ask began with too are counted, not repeated."""
+        if not reply.startswith("(no reply"):
+            self.lowered()
         same = 0
         for a, b in zip(self.told_last, chat):
             if a != b:
@@ -717,6 +721,21 @@ class Seat:
             self.told_last = [dict(m) for m in chat]
         except OSError as e:  # the ask stands; only its record is lost
             self.say(f"  not    kept: what the model was told ({e.__class__.__name__})")
+
+    def lowered(self) -> None:
+        """Once, at the model's first reply: the tests' limit measured again,
+        and only ever lowered. A server that loads its model when it is asked
+        (Ollama) held nothing yet when the sitting began."""
+        if not self.measured:
+            return
+        self.measured = False
+        now = self.rt.tests_memory()
+        if now is None or self.memory is None or now >= self.memory:
+            return
+        less = self.memory - now > 2**29  # half a GiB: worth a line
+        self.memory, self.cap = now, tested(self.rt.capped(now))
+        if less:
+            self.say(f"  memory a test run may take {self.memory_said()} now the model is loaded")  # fmt: skip
 
     def told_where(self) -> None:
         """Where the record of this sitting's asks is, when there were any."""
@@ -850,7 +869,8 @@ class Seat:
         self.flip_limit = card.get("flips", FLIPS)
         self.small = card.get("mend lines", SMALL)
         self.runs = card.get("fix runs", RUNS)
-        self.memory = card.get("test memory", self.rt.memory() // 2 or None)
+        self.memory = card.get("test memory", self.rt.tests_memory())
+        self.measured = "test memory" not in card
         self.cap = tested(self.rt.capped(self.memory))
         window, self.where = window_of(self.root, self.url, self.model, card)
         if window is None:
@@ -2401,7 +2421,7 @@ def main(argv: list[str]) -> int:
                 hands="--hand" not in o, small=card.get("mend lines", SMALL),
                 stuck=card.get("stuck after", 4), flips=card.get("flips", FLIPS),
                 runs=card.get("fix runs", RUNS),
-                memory=card.get("test memory", runtime.memory() // 2 or None),
+                memory=card.get("test memory", runtime.tests_memory()),
                 window=window)  # fmt: skip
     if o.get("--view", "cli") == "cli" and sys.stdin.isatty() and sys.stdout.isatty():
         import view
@@ -2409,6 +2429,7 @@ def main(argv: list[str]) -> int:
         seat.say = view.Cli()  # a coding CLI's look; piped, the plain lines
     whose = f" ({named}'s card)" if named else ""
     seat.whose, seat.where = whose, where
+    seat.measured = "test memory" not in card
     seat.steps_given = int(o["--steps"]) if "--steps" in o else 0
     if not hasattr(seat.say, "welcome"):  # the CLI's welcome holds these rows
         seat.say(said_settings(seat, whose, where))

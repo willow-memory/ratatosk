@@ -232,6 +232,24 @@ def memory() -> int:
         return 0
 
 
+#: what a test run leaves free beside the model server, for rat itself and the
+#: rest of the machine; and the least a test run gets, however little is free
+SPARE, LEAST = 2 * 1024**3, 2 * 1024**3
+
+
+def tests_memory() -> int | None:
+    """What a run of the tests may take when no card says: half this
+    machine's memory, or, when that is less, what is free now but SPARE. With
+    a model server up, a test that eats memory then fails before the machine
+    kills the server (2026-12-31: half was 8 GB of 16, beside a 14B's 11).
+    None where the memory can't be read."""
+    half = memory() // 2
+    free = memory_free()
+    if not half or free is None:
+        return half or None
+    return min(half, max(free - SPARE, LEAST))
+
+
 def refuse(why: str) -> int:
     print(f"refused: {why}", file=sys.stderr)
     return REFUSED

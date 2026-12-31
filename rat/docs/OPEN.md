@@ -145,7 +145,8 @@ with it. Each is a question for the owner before it is built.
   did this on the 7B until its tests ran under `ulimit -v` (2 GB, set
   outside rat). Now every test rat runs (hook-checks after an edit, fix's
   tries and its stuck run, plant.py's) and every command the model runs is
-  held to the card's `test memory` (half this machine's with no card;
+  held to the card's `test memory` (half this machine's with no card, less
+  when less is free since 2026-12-31;
   plant.py's the same half): past it the test gets MemoryError and
   fails, which the model is told. Not on Windows (no `resource`). The
   7B's own server still grew past 12 GB on three long sittings and was
@@ -328,13 +329,20 @@ with it. Each is a question for the owner before it is built.
   - A server that doesn't stream answers as before. `ask` goes through
     Willow's openai-compatible, which asks for the whole reply, so an `ask`
     given up on still holds the next question up.
-- **The limit on a test's memory leaves too little beside a server
-  (2026-12-31), open.** It is half the machine's: 8 GB of 16. In 22714 one
+- **The limit on a test's memory counts the server beside it
+  (2026-12-31).** It was half the machine's: 8 GB of 16. In 22714 one
   of code's tries made a loop that never ends, and its test held 5.3 GB
   beside the 7B's 5.5. The bug's time was up by then, and the machine killed
   the server only when the benchmark's own scoring, which has no limit, ran
   the same loop too. Beside the 14B's 10.9 GB one such test would be enough.
-  The limit could be taken from what is free once the server is up.
+  With no card to set it, the limit is now half the machine's or what is
+  free less 2 GiB, the lower, and never under 2 GiB. It is taken when the
+  sitting starts and once more at the model's first reply, for a server
+  that loads its model when asked; the second time it can only go down.
+  Beside the real 14B server, a test that eats memory without end: at the
+  old limit (7.9 GiB) the server was killed, at the new (3.1) it lived. A
+  test that needs more than that beside a big model fails for memory, edit
+  or no edit: `test memory` in the model's card sets another limit.
 - **Right fixes were turned down for tests that never end in time
   (2026-12-30).** After the failing test passes, the test files that reach
   the changed file run too, under ten times as long as the tests asked for

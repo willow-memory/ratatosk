@@ -1512,14 +1512,54 @@ def test_a_card_that_sets_a_bad_value_runs_nothing(repo, tmp_path, server):
     assert got.returncode == 2 and "other.gguf has no card" in got.stderr
 
 
-def test_with_no_card_tests_may_take_half_this_machines_memory(repo, server):
+def test_with_no_card_the_machine_sets_what_tests_may_take(repo, server):
     server.replies = [DONE]
     got = code(repo, server, "wander")
-    half = runtime.memory() // 2 / 1024**3
-    assert (
-        f"  card   steps 25, stuck after 4, flips 2, mend lines 3, fix runs 3, test memory {half:.1f} GiB\n"
-        in got.stdout
-    )
+    said = re.search(r"  card   steps 25, stuck after 4, flips 2, mend lines 3, "
+                     r"fix runs 3, test memory ([\d.]+) GiB\n", got.stdout)  # fmt: skip
+    assert said, got.stdout
+    # what is free moves a little between the two looks
+    assert abs(float(said.group(1)) - runtime.tests_memory() / 1024**3) < 0.6
+
+
+def test_the_tests_limit_counts_what_is_free(monkeypatch):
+    g = 1024**3
+    monkeypatch.setattr(runtime, "memory", lambda: 16 * g)
+    for free, most in ((15, 8), (10, 8), (7, 5), (4.5, 2.5), (1, 2), (None, 8)):
+        monkeypatch.setattr(
+            runtime, "memory_free", lambda f=free: None if f is None else int(f * g)
+        )
+        assert runtime.tests_memory() == most * g, free
+    monkeypatch.setattr(runtime, "memory", lambda: 0)
+    assert runtime.tests_memory() is None
+
+
+@pytest.mark.parametrize(
+    "measured, before, now, after",
+    [
+        (True, 8, 3, 3),  # the server loaded its model when it was asked
+        (True, 3, 8, 3),  # never raised
+        (False, 8, 3, 8),  # a card's, or yours
+        (False, None, 3, None),
+    ],
+)
+def test_the_first_reply_lowers_the_tests_limit_once(repo, monkeypatch, measured, before, now, after):  # fmt: skip
+    g = 1024**3
+    s = a_seat(repo, seat_root())
+    said: list[str] = []
+    s.say, s.measured, s.memory = said.append, measured, before and before * g
+    was = s.cap
+    monkeypatch.setattr(s.rt, "tests_memory", lambda: now * g)
+    s.told("m", [{"role": "user", "content": "q"}], "(no reply: TimeoutError)")
+    assert s.memory == (before and before * g), "no model answered yet"
+    s.told("m", [{"role": "user", "content": "q"}], "a reply")
+    assert s.memory == (after and after * g)
+    lowered = after != before
+    assert (s.cap is not was) == lowered
+    assert any("3.0 GiB now the model is loaded" in x for x in said) == lowered
+    monkeypatch.setattr(s.rt, "tests_memory", lambda: g)
+    s.told("m", [{"role": "user", "content": "q"}], "another")
+    assert s.memory == (after and after * g), "looked at once"
 
 
 def test_sizes_follow_the_window():
