@@ -318,9 +318,23 @@ with it. Each is a question for the owner before it is built.
   at 12 seconds: the next, of one word, came after 54.5 s before and 1.2 s
   now. One greedy reply was the same both ways, and a prompt past the window
   is still refused with its reason.
+  - The seven sympy bugs again with the 7B, 40 minutes each (2026-12-31): the
+    same 4 of 7. 14774 in 631 s (was 1,075), 13480 in 312 (was 1,084, 15
+    minutes of it an answer that never came), 24152 in 256 (was 419), 13971
+    fixed again. Other work ran beside some of the older runs, so not all of
+    the gain is this. No answer ran out its 15 minutes. 15609, 22714 and
+    18189 aren't fixed; on the first two the 7B was asked of the function
+    the fix changes and answered wrong.
   - A server that doesn't stream answers as before. `ask` goes through
     Willow's openai-compatible, which asks for the whole reply, so an `ask`
     given up on still holds the next question up.
+- **The limit on a test's memory leaves too little beside a server
+  (2026-12-31), open.** It is half the machine's: 8 GB of 16. In 22714 one
+  of code's tries made a loop that never ends, and its test held 5.3 GB
+  beside the 7B's 5.5. The bug's time was up by then, and the machine killed
+  the server only when the benchmark's own scoring, which has no limit, ran
+  the same loop too. Beside the 14B's 10.9 GB one such test would be enough.
+  The limit could be taken from what is free once the server is up.
 - **Right fixes were turned down for tests that never end in time
   (2026-12-30).** After the failing test passes, the test files that reach
   the changed file run too, under ten times as long as the tests asked for
